@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MooLog · 交互原型</title>
+<!--
+  MooLog HTML 交互原型（单文件、零依赖）
+  =====================================
+  用途：正式开发（Electron + Vue3 + Element Plus）前的布局与交互效果确认。
+  说明：
+  1. 本文件为纯静态原型，数据为前端模拟，不涉及真实存储与 AI 调用；
+  2. 交互按最终设计稿实现：四类报表共用列表/编辑组件、日报含「日期类型 + 加班时长」、
+     AI 生成对话框含「领导要求」约束输入与流式输出模拟；
+  3. 对应正式实现的设计决策：
+     - 日期类型智能默认：周一~五 → 工作日；周六/日 → 周末；法定节假日/调休 → 手动改
+     - 加班记录：时长小时数（0.5 步进），统计面板（二期）按 1.5/2/3 倍率折算
+-->
+<style>
+  /* ========== 设计令牌（与 Element Plus 视觉语言对齐，对比度 ≥ 4.5:1） ========== */
+  :root{
+    --primary:#2563EB;        --primary-hover:#1D4ED8;  --primary-active:#1E40AF;
+    --primary-tint:#EFF6FF;   --primary-tint-2:#DBEAFE;
+    --success:#16A34A;        --success-tint:#F0FDF4;   --success-text:#166534;
+    --warning:#B45309;        --warning-tint:#FEF3C7;   --warning-text:#92400E;
+    --danger:#DC2626;         --danger-tint:#FEF2F2;    --danger-text:#991B1B;
+    --info:#64748B;           --info-tint:#F1F5F9;      --info-text:#475569;
+    --bg:#F5F7FA;             --card:#FFFFFF;
+    --border:#E4E7ED;         --border-light:#EBEEF5;
+    --text:#1F2329;           --text-secondary:#475569; --text-muted:#8A919F;
+    --radius:8px;             --radius-sm:6px;
+    --shadow-card:0 1px 3px rgba(16,24,40,.06),0 1px 2px rgba(16,24,40,.04);
+    --shadow-pop:0 10px 28px rgba(16,24,40,.14),0 4px 10px rgba(16,24,40,.08);
+    --font:-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{font:14px/1.6 var(--font);color:var(--text);background:var(--bg);overflow:hidden}
+  button{font-family:inherit}
+  ::selection{background:var(--primary-tint-2)}
+  /* 键盘导航：可见焦点 */
+  :focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+  /* ========== 整体骨架：左侧菜单 + 主区域 ========== */
+  .app{display:flex;height:100vh}
+  .sidebar{width:216px;flex-shrink:0;background:#FFFFFF;border-right:1px solid var(--border);display:flex;flex-direction:column}
+  .brand{display:flex;align-items:center;gap:10px;padding:18px 16px 14px}
+  .brand-logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#2563EB,#60A5FA);display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
+  .brand-name{font-size:17px;font-weight:700;letter-spacing:.2px}
+  .brand-sub{font-size:11px;color:var(--text-muted);margin-top:1px}
+  .menu{flex:1;padding:6px 10px;overflow-y:auto}
+  .menu-label{font-size:11px;color:var(--text-muted);padding:10px 10px 6px;letter-spacing:.5px}
+  .menu-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;margin:2px 0;border:0;background:none;border-radius:var(--radius-sm);color:var(--text-secondary);font-size:14px;cursor:pointer;transition:background .18s,color .18s;text-align:left}
+  .menu-item:hover{background:var(--info-tint);color:var(--text)}
+  .menu-item.active{background:var(--primary);color:#fff;font-weight:600}
+  .menu-item.active svg{color:#fff}
+  .menu-item svg{width:17px;height:17px;flex-shrink:0;color:var(--text-muted);transition:color .18s}
+  .menu-item:hover svg{color:var(--text-secondary)}
+  .menu-item.disabled{cursor:not-allowed;opacity:.55}
+  .menu-item.disabled:hover{background:none;color:var(--text-secondary)}
+  .menu-badge{margin-left:auto;font-size:10.5px;padding:1px 6px;border-radius:8px;background:var(--info-tint);color:var(--info-text);border:1px solid var(--border-light)}
+  .menu-item.active .menu-badge{background:rgba(255,255,255,.2);border-color:transparent;color:#fff}
+  .sidebar-footer{padding:12px 16px;border-top:1px solid var(--border-light);font-size:11px;color:var(--text-muted)}
+
+  .main{flex:1;overflow-y:auto;padding:22px 26px}
+  .view{display:none;max-width:1180px;margin:0 auto}
+  .view.active{display:block;animation:fadein .22s ease}
+  @keyframes fadein{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+  /* ========== 页头 ========== */
+  .page-head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+  .page-head h2{font-size:20px;font-weight:700}
+  .page-desc{font-size:12.5px;color:var(--text-muted);margin-top:3px}
+  .head-actions{display:flex;gap:10px;flex-shrink:0}
+
+  /* ========== 按钮 ========== */
+  .btn{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:var(--radius-sm);border:1px solid var(--border);background:#fff;color:var(--text-secondary);font-size:13.5px;cursor:pointer;transition:all .18s;white-space:nowrap}
+  .btn:hover{color:var(--primary);border-color:var(--primary-tint-2);background:var(--primary-tint)}
+  .btn svg{width:15px;height:15px}
+  .btn-primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+  .btn-primary:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:#fff}
+  .btn-danger-plain:hover{background:var(--danger-tint);border-color:var(--danger);color:var(--danger)}
+  .btn-text{border:none;background:none;padding:6px 8px}
+  .btn-text:hover{background:var(--primary-tint)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn .spin{animation:rotate 0.9s linear infinite}
+  @keyframes rotate{to{transform:rotate(360deg)}}
+
+  /* ========== 筛选栏 ========== */
+  .filter-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;margin-bottom:14px;box-shadow:var(--shadow-card)}
+  .filter-bar .field{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary)}
+  .input,.select{height:34px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:13.5px;color:var(--text);background:#fff;outline:none;transition:border-color .18s,box-shadow .18s;font-family:inherit}
+  .input:focus,.select:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-tint-2)}
+  .input::placeholder{color:var(--text-muted)}
+  .input.w-md{width:220px}.input.w-sm{width:150px}
+  .date-sep{color:var(--text-muted)}
+
+  /* ========== 卡片 / 表格 ========== */
+  .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-card);overflow:hidden}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  thead th{background:#FAFBFC;color:var(--text-secondary);font-weight:600;text-align:left;padding:11px 14px;border-bottom:1px solid var(--border-light);white-space:nowrap}
+  tbody td{padding:11px 14px;border-bottom:1px solid var(--border-light);vertical-align:middle}
+  tbody tr{transition:background .15s}
+  tbody tr:hover{background:#F8FAFF}
+  tbody tr:last-child td{border-bottom:none}
+  .td-title{font-weight:600;color:var(--text);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+  .td-title:hover{color:var(--primary)}
+  .td-summary{color:var(--text-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .td-date{white-space:nowrap;color:var(--text-secondary)}
+  .td-week{font-size:11.5px;color:var(--text-muted);margin-left:4px}
+  .row-actions{display:flex;gap:2px;white-space:nowrap}
+  .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:none;background:none;border-radius:var(--radius-sm);color:var(--text-muted);cursor:pointer;transition:all .18s}
+  .icon-btn svg{width:15.5px;height:15.5px}
+  .icon-btn:hover{background:var(--primary-tint);color:var(--primary)}
+  .icon-btn.danger:hover{background:var(--danger-tint);color:var(--danger)}
+
+  /* ========== 标签 ========== */
+  .tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 9px;border-radius:10px;white-space:nowrap;border:1px solid transparent}
+  .tag-dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .tag-workday{background:var(--primary-tint);color:#1D4ED8;border-color:var(--primary-tint-2)}
+  .tag-weekend{background:var(--warning-tint);color:var(--warning-text);border-color:#FDE68A}
+  .tag-holiday{background:var(--danger-tint);color:var(--danger-text);border-color:#FECACA}
+  .overtime{font-weight:700;color:var(--warning);white-space:nowrap}
+  .overtime-zero{color:var(--text-muted);font-weight:400}
+
+  /* ========== 分页 ========== */
+  .pagination{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:13px 14px;font-size:13px;color:var(--text-secondary)}
+  .page-total{margin-right:auto;font-size:12.5px;color:var(--text-muted)}
+  .page-btn{min-width:31px;height:31px;padding:0 6px;border:1px solid var(--border);background:#fff;border-radius:var(--radius-sm);color:var(--text-secondary);cursor:pointer;transition:all .18s;display:inline-flex;align-items:center;justify-content:center}
+  .page-btn:hover:not(:disabled){color:var(--primary);border-color:var(--primary)}
+  .page-btn.active{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+  .page-btn:disabled{opacity:.45;cursor:not-allowed}
+  .page-btn svg{width:14px;height:14px}
+  .page-ellipsis{color:var(--text-muted);padding:0 2px}
+
+  /* ========== 空状态 ========== */
+  .empty{padding:56px 0;text-align:center;color:var(--text-muted)}
+  .empty svg{width:44px;height:44px;margin-bottom:10px;opacity:.4}
+  .empty p{font-size:13px}
+
+  /* ========== 编辑页 ========== */
+  .back-bar{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+  .back-bar h2{font-size:18px;font-weight:700}
+  .form-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-card);padding:22px 24px}
+  .form-row{display:flex;gap:28px;margin-bottom:18px}
+  .form-item{display:flex;flex-direction:column;gap:6px}
+  .form-item label{font-size:13px;font-weight:600;color:var(--text-secondary)}
+  .form-item label .req{color:var(--danger);margin-right:2px}
+  .form-hint{font-size:12px;color:var(--text-muted)}
+  .form-hint.warn{color:var(--warning)}
+  .radio-group{display:flex;gap:8px}
+  .radio-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:1px solid var(--border);border-radius:18px;background:#fff;font-size:13px;color:var(--text-secondary);cursor:pointer;transition:all .18s}
+  .radio-pill:hover{border-color:var(--primary-tint-2);color:var(--primary)}
+  .radio-pill input{display:none}
+  .radio-pill.checked{border-color:var(--primary);background:var(--primary-tint);color:var(--primary);font-weight:600}
+  .radio-pill.checked.rt-weekend{border-color:var(--warning);background:var(--warning-tint);color:var(--warning-text)}
+  .radio-pill.checked.rt-holiday{border-color:var(--danger);background:var(--danger-tint);color:var(--danger-text)}
+  .radio-pill .tag-dot{width:6px;height:6px;border-radius:50%}
+  .number-input{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;transition:border-color .18s,box-shadow .18s}
+  .number-input:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-tint-2)}
+  .number-input button{width:32px;height:34px;border:none;background:#FAFBFC;color:var(--text-secondary);font-size:16px;cursor:pointer}
+  .number-input button:hover{background:var(--primary-tint);color:var(--primary)}
+  .number-input input{width:70px;height:34px;border:none;outline:none;text-align:center;font-size:13.5px;font-family:inherit}
+  .editor-toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .segmented{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden}
+  .segmented button{padding:5px 16px;border:none;background:#fff;font-size:12.5px;color:var(--text-secondary);cursor:pointer;transition:all .18s}
+  .segmented button.active{background:var(--primary);color:#fff;font-weight:600}
+  .editor{width:100%;min-height:320px;padding:14px;border:1px solid var(--border);border-radius:var(--radius-sm);font:13.5px/1.7 var(--font);color:var(--text);resize:vertical;outline:none;transition:border-color .18s,box-shadow .18s}
+  .editor:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-tint-2)}
+  .md-preview{min-height:320px;padding:14px 16px;border:1px solid var(--border-light);border-radius:var(--radius-sm);background:#FCFDFE}
+  .md-preview h3{margin:14px 0 8px;font-size:15.5px}
+  .md-preview h4{margin:12px 0 6px;font-size:14px;color:var(--text-secondary)}
+  .md-preview ul{padding-left:20px;margin:6px 0}
+  .md-preview li{margin:3px 0}
+  .form-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:22px;padding-top:18px;border-top:1px solid var(--border-light)}
+
+  /* ========== 对话框（AI 生成 / 确认框） ========== */
+  .mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:flex-start;justify-content:center;z-index:100;padding:6vh 16px;overflow-y:auto}
+  .mask.open{display:flex}
+  .dialog{background:#fff;border-radius:12px;box-shadow:var(--shadow-pop);width:680px;max-width:100%;animation:pop .2s ease}
+  @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+  .dialog-head{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--border-light)}
+  .dialog-head svg{width:19px;height:19px;color:var(--primary)}
+  .dialog-head h3{font-size:16px;font-weight:700;flex:1}
+  .dialog-close{border:none;background:none;width:30px;height:30px;border-radius:var(--radius-sm);color:var(--text-muted);cursor:pointer;display:flex;align-items:center;justify-content:center}
+  .dialog-close:hover{background:var(--info-tint);color:var(--text)}
+  .dialog-close svg{width:16px;height:16px;color:inherit}
+  .dialog-body{padding:18px 20px;max-height:66vh;overflow-y:auto}
+  .dialog-foot{display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;border-top:1px solid var(--border-light)}
+  .ai-form .form-item{margin-bottom:15px}
+  .quick-periods{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .chip{padding:5px 13px;border:1px solid var(--border);border-radius:15px;background:#fff;font-size:12.5px;color:var(--text-secondary);cursor:pointer;transition:all .18s}
+  .chip:hover{border-color:var(--primary-tint-2);color:var(--primary)}
+  .chip.active{background:var(--primary-tint);border-color:var(--primary);color:var(--primary);font-weight:600}
+  .material-info{display:flex;align-items:center;gap:8px;background:var(--primary-tint);border:1px solid var(--primary-tint-2);border-radius:var(--radius-sm);padding:9px 12px;font-size:12.5px;color:#1E40AF}
+  .material-info svg{width:15px;height:15px;flex-shrink:0}
+  .material-info.zero{background:var(--warning-tint);border-color:#FDE68A;color:var(--warning-text)}
+  .ai-output{margin-top:16px}
+  .stream-box{background:#0F172A;border-radius:var(--radius-sm);padding:16px 18px;min-height:180px;max-height:300px;overflow-y:auto;font:13px/1.75 ui-monospace,Consolas,"Courier New",monospace;color:#E2E8F0;white-space:pre-wrap;word-break:break-word}
+  .stream-box .cursor{display:inline-block;width:7px;height:15px;background:#60A5FA;margin-left:2px;vertical-align:-2px;animation:blink .85s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+
+  /* ========== 设置页 ========== */
+  .settings-section{margin-bottom:18px}
+  .settings-section h3{font-size:15px;font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:7px}
+  .settings-section h3 svg{width:16px;height:16px;color:var(--primary)}
+  .settings-section .sec-desc{font-size:12.5px;color:var(--text-muted);margin-bottom:14px}
+  .settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px 24px}
+  .settings-grid .full{grid-column:1/-1}
+  .path-box{display:flex;align-items:center;gap:8px;background:var(--info-tint);border:1px solid var(--border-light);border-radius:var(--radius-sm);padding:9px 12px;font-size:12.5px;color:var(--info-text);font-family:ui-monospace,Consolas,monospace}
+  .path-box svg{width:15px;height:15px;flex-shrink:0}
+
+  /* ========== Toast ========== */
+  .toast-wrap{position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:8px;align-items:center}
+  .toast{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--border);border-radius:var(--radius-sm);box-shadow:var(--shadow-pop);padding:10px 18px;font-size:13.5px;animation:toastin .22s ease}
+  .toast svg{width:16px;height:16px}
+  .toast.success svg{color:var(--success)}
+  .toast.error svg{color:var(--danger)}
+  .toast.info svg{color:var(--primary)}
+  @keyframes toastin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+  .toast.out{animation:toastout .22s ease forwards}
+  @keyframes toastout{to{opacity:0;transform:translateY(-8px)}}
+</style>
+</head>
+<body>
+
+<!-- ========== SVG 图标精灵（Lucide 风格线性图标） ========== -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-cow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4.5 7.5C3 6 3.2 3.8 4.8 3.4 6.4 3 8 4.8 8.2 7"/><path d="M19.5 7.5c1.5-1.5 1.3-3.7-.3-4.1-1.6-.4-3.2 1.4-3.4 3.6"/>
+    <circle cx="12" cy="13" r="7"/><ellipse cx="12" cy="16.2" rx="3.8" ry="2.8"/>
+    <circle cx="10.6" cy="16" r=".4" fill="currentColor"/><circle cx="13.4" cy="16" r=".4" fill="currentColor"/>
+    <circle cx="9.3" cy="11.5" r=".5" fill="currentColor"/><circle cx="14.7" cy="11.5" r=".5" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-calcheck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 9.5h18"/><path d="m9 15.5 2 2 4-4"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="i-pie" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.2 15.9A10 10 0 1 1 8 2.8"/><path d="M22 12A10 10 0 0 0 12 2v10Z"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10M18 20V4M6 20v-4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9Z"/><path d="m19 15 .8 1.9L21.7 18l-1.9.8L19 20.7l-.8-1.9-1.9-.8 1.9-.8Z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-check-c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 5-5.5"/></symbol>
+  <symbol id="i-x-c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></symbol>
+  <symbol id="i-info-c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M12 11v5"/></symbol>
+  <symbol id="i-arrow-l" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m12 7-7-7 7-7"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="i-empty" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- ========== 左侧菜单 ========== -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo"><svg><use href="#i-cow"/></svg></div>
+      <div>
+        <div class="brand-name">MooLog</div>
+        <div class="brand-sub">牛马日志 · 打工人的日报本</div>
+      </div>
+    </div>
+    <nav class="menu" id="menu">
+      <div class="menu-label">快捷</div>
+      <button class="menu-item" data-action="today"><svg><use href="#i-calcheck"/></svg>今日日报</button>
+      <div class="menu-label">工作记录</div>
+      <button class="menu-item active" data-action="list" data-type="daily"><svg><use href="#i-doc"/></svg>日报</button>
+      <button class="menu-item" data-action="list" data-type="weekly"><svg><use href="#i-layers"/></svg>周报</button>
+      <button class="menu-item" data-action="list" data-type="monthly"><svg><use href="#i-calendar"/></svg>月度总结</button>
+      <button class="menu-item" data-action="list" data-type="quarterly"><svg><use href="#i-pie"/></svg>季度总结</button>
+      <div class="menu-label">其他</div>
+      <button class="menu-item disabled" disabled><svg><use href="#i-stats"/></svg>统计面板<span class="menu-badge">二期</span></button>
+      <button class="menu-item" data-action="settings"><svg><use href="#i-gear"/></svg>设置</button>
+    </nav>
+    <div class="sidebar-footer">MooLog v0.1.0 · HTML 原型预览</div>
+  </aside>
+
+  <!-- ========== 主区域：列表视图 ========== -->
+  <main class="main">
+    <section class="view active" id="view-list">
+      <header class="page-head">
+        <div>
+          <h2 id="list-title">日报</h2>
+          <p class="page-desc" id="list-desc">记录每天的工作内容、日期类型与加班时长</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" id="btn-export"><svg><use href="#i-download"/></svg>导出 Word</button>
+          <button class="btn" id="btn-ai"><svg><use href="#i-spark"/></svg>AI 生成</button>
+          <button class="btn btn-primary" id="btn-new"><svg><use href="#i-plus"/></svg>新建</button>
+        </div>
+      </header>
+
+      <div class="filter-bar">
+        <div class="field"><input class="input w-md" id="f-keyword" type="text" placeholder="搜索标题 / 内容关键词"></div>
+        <div class="field" id="f-daytype-wrap" style="display:none">日期类型
+          <select class="select" id="f-daytype">
+            <option value="">全部</option><option value="workday">工作日</option>
+            <option value="weekend">周末</option><option value="holiday">法定节假日</option>
+          </select>
+        </div>
+        <div class="field">日期
+          <input class="input" id="f-from" type="date">
+          <span class="date-sep">至</span>
+          <input class="input" id="f-to" type="date">
+        </div>
+        <button class="btn btn-primary" id="f-search" style="padding:7px 16px"><svg><use href="#i-search"/></svg>查询</button>
+        <button class="btn" id="f-reset" style="padding:7px 16px"><svg><use href="#i-refresh"/></svg>重置</button>
+      </div>
+
+      <div class="card">
+        <table>
+          <thead><tr id="list-thead"></tr></thead>
+          <tbody id="list-tbody"></tbody>
+        </table>
+        <div class="pagination" id="pagination"></div>
+      </div>
+    </section>
+
+    <!-- ========== 编辑视图 ========== -->
+    <section class="view" id="view-edit">
+      <div class="back-bar">
+        <button class="btn btn-text" id="btn-back"><svg><use href="#i-arrow-l"/></svg>返回</button>
+        <h2 id="edit-title">新建日报</h2>
+      </div>
+      <div class="form-card">
+        <div class="form-row">
+          <div class="form-item" style="flex:1">
+            <label><span class="req">*</span>标题</label>
+            <input class="input" id="e-title" type="text" placeholder="例如：订单中心联调 + 慢 SQL 优化" style="width:100%">
+          </div>
+        </div>
+        <div class="form-row" id="e-daily-extra">
+          <div class="form-item">
+            <label><span class="req">*</span>日期</label>
+            <input class="input" id="e-date" type="date">
+            <span class="form-hint" id="e-date-hint">周六 / 周日自动识别为「周末」，法定节假日与调休补班请手动调整</span>
+          </div>
+          <div class="form-item">
+            <label>日期类型</label>
+            <div class="radio-group" id="e-daytype">
+              <label class="radio-pill rt-workday"><input type="radio" name="daytype" value="workday"><span class="tag-dot" style="color:#2563EB"></span>工作日</label>
+              <label class="radio-pill rt-weekend"><input type="radio" name="daytype" value="weekend"><span class="tag-dot" style="color:#D97706"></span>周末</label>
+              <label class="radio-pill rt-holiday"><input type="radio" name="daytype" value="holiday"><span class="tag-dot" style="color:#DC2626"></span>法定节假日</label>
+            </div>
+            <span class="form-hint">用于加班统计：工作日 1.5 倍 / 周末 2 倍 / 法定节假日 3 倍</span>
+          </div>
+          <div class="form-item">
+            <label>加班时长（小时）</label>
+            <div class="number-input">
+              <button type="button" id="ot-minus" aria-label="减少加班时长">−</button>
+              <input id="e-overtime" type="number" min="0" max="24" step="0.5" value="0" aria-label="加班时长">
+              <button type="button" id="ot-plus" aria-label="增加加班时长">＋</button>
+            </div>
+            <span class="form-hint">按 0.5 小时递增，不加班则填 0</span>
+          </div>
+        </div>
+        <div class="form-row" id="e-period-row">
+          <div class="form-item">
+            <label><span class="req">*</span>开始日期</label>
+            <input class="input" id="e-pstart" type="date">
+          </div>
+          <div class="form-item">
+            <label><span class="req">*</span>结束日期</label>
+            <input class="input" id="e-pend" type="date">
+          </div>
+        </div>
+        <div class="form-item">
+          <div class="editor-toolbar">
+            <label style="font-size:13px;font-weight:600;color:var(--text-secondary)"><span class="req">*</span>正文（Markdown）</label>
+            <div class="segmented" id="md-toggle">
+              <button class="active" data-mode="edit">编辑</button>
+              <button data-mode="preview">预览</button>
+            </div>
+          </div>
+          <textarea class="editor" id="e-content" spellcheck="false" placeholder="## 今日完成&#10;- 完成了……&#10;&#10;## 明日计划&#10;- 计划……&#10;&#10;## 问题与风险&#10;- 无"></textarea>
+          <div class="md-preview" id="e-preview" style="display:none"></div>
+        </div>
+        <div class="form-footer">
+          <button class="btn" id="btn-cancel">取消</button>
+          <button class="btn btn-primary" id="btn-save"><svg><use href="#i-check-c"/></svg>保存</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 设置视图 ========== -->
+    <section class="view" id="view-settings">
+      <header class="page-head"><div><h2>设置</h2><p class="page-desc">AI 接入与本地数据说明</p></div></header>
+
+      <div class="card form-card settings-section">
+        <h3><svg><use href="#i-spark"/></svg>AI 接入（OpenAI 兼容协议）</h3>
+        <p class="sec-desc">兼容 GLM / DeepSeek / Qwen / Kimi 等：填入对应服务的 Base URL 与 API Key 即可。</p>
+        <div class="settings-grid">
+          <div class="form-item">
+            <label>Base URL</label>
+            <input class="input" id="s-baseurl" type="text" value="https://open.bigmodel.cn/api/paas/v4" style="width:100%">
+          </div>
+          <div class="form-item">
+            <label>API Key</label>
+            <div style="display:flex;gap:8px">
+              <input class="input" id="s-apikey" type="password" value="sk-prototype-demo-key" style="flex:1">
+              <button class="btn" id="s-eye" aria-label="显示或隐藏 API Key"><svg><use href="#i-info-c"/></svg></button>
+            </div>
+          </div>
+          <div class="form-item">
+            <label>模型名称</label>
+            <input class="input" id="s-model" type="text" value="glm-4-flash" style="width:100%">
+            <span class="form-hint">例如：glm-4-flash / deepseek-chat / qwen-plus</span>
+          </div>
+          <div class="form-item">
+            <label>连接测试</label>
+            <button class="btn" id="s-test" style="align-self:flex-start"><svg><use href="#i-check-c"/></svg>测试连接</button>
+            <span class="form-hint">向模型发送一条最小消息验证配置是否可用</span>
+          </div>
+          <div class="form-item full">
+            <label>默认附加 Prompt（每次 AI 生成时自动拼接）</label>
+            <textarea class="editor" id="s-prompt" style="min-height:90px">语言简洁务实，多用动词开头；量化成果优先；不夸大、不虚构未做的事。</textarea>
+          </div>
+        </div>
+        <div class="form-footer" style="margin-top:6px">
+          <button class="btn btn-primary" id="s-save"><svg><use href="#i-check-c"/></svg>保存设置</button>
+        </div>
+      </div>
+
+      <div class="card form-card settings-section">
+        <h3><svg><use href="#i-db"/></svg>本地数据</h3>
+        <p class="sec-desc">数据以 SQLite 单文件存储在本地用户目录，无需安装任何数据库服务；复制该文件即完成备份。</p>
+        <div class="path-box"><svg><use href="#i-folder"/></svg>C:\Users\&lt;你&gt;\AppData\Roaming\moolog\moolog.db</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ========== AI 生成对话框 ========== -->
+<div class="mask" id="ai-mask" role="dialog" aria-modal="true" aria-labelledby="ai-dialog-title">
+  <div class="dialog">
+    <div class="dialog-head">
+      <svg><use href="#i-spark"/></svg>
+      <h3 id="ai-dialog-title">AI 生成</h3>
+      <button class="dialog-close" id="ai-close" aria-label="关闭对话框"><svg><use href="#i-x-c"/></svg></button>
+    </div>
+    <div class="dialog-body ai-form">
+      <div class="form-row" style="margin-bottom:15px">
+        <div class="form-item">
+          <label>报表类型</label>
+          <select class="select" id="ai-type">
+            <option value="weekly">周报</option><option value="monthly">月度总结</option><option value="quarterly">季度总结</option>
+          </select>
+        </div>
+        <div class="form-item" style="flex:1">
+          <label><span class="req">*</span>时间段</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input class="input" id="ai-from" type="date">
+            <span class="date-sep">至</span>
+            <input class="input" id="ai-to" type="date">
+          </div>
+          <div class="quick-periods" id="ai-quick"></div>
+        </div>
+      </div>
+      <div class="form-item">
+        <label>领导要求 / 生成约束（自由输入，会拼入 Prompt）</label>
+        <textarea class="editor" id="ai-req" style="min-height:74px" placeholder="例如：控制在 500 字以内；突出量化成果；按「背景-动作-结果」结构；开头不用客套话……"></textarea>
+      </div>
+      <div class="material-info" id="ai-material"><svg><use href="#i-doc"/></svg><span></span></div>
+      <div class="ai-output" id="ai-output-wrap" style="display:none">
+        <div class="editor-toolbar" style="margin:14px 0 8px">
+          <label style="font-size:13px;font-weight:600;color:var(--text-secondary)">生成结果（流式输出，可编辑后再采用）</label>
+        </div>
+        <div class="stream-box" id="ai-stream"></div>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn" id="ai-cancel">关闭</button>
+      <button class="btn" id="ai-regen" style="display:none"><svg><use href="#i-refresh"/></svg>重新生成</button>
+      <button class="btn" id="ai-adopt" style="display:none">采用并编辑</button>
+      <button class="btn btn-primary" id="ai-generate"><svg><use href="#i-spark"/></svg>开始生成</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 通用确认框 ========== -->
+<div class="mask" id="cf-mask" role="dialog" aria-modal="true">
+  <div class="dialog" style="width:400px">
+    <div class="dialog-body" style="padding:22px 24px">
+      <div style="display:flex;gap:12px;align-items:flex-start">
+        <svg style="width:22px;height:22px;color:var(--warning);flex-shrink:0;margin-top:2px"><use href="#i-info-c"/></svg>
+        <p id="cf-msg" style="font-size:14px"></p>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <button class="btn" id="cf-no">取消</button>
+      <button class="btn btn-primary" id="cf-yes">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<script>
+/* =====================================================================
+ * MooLog 原型交互脚本
+ * 结构：① 常量与状态 ② 模拟数据 ③ 工具函数 ④ 侧边菜单 ⑤ 列表视图
+ *       ⑥ 编辑视图（含日期类型智能默认） ⑦ AI 生成对话框（流式模拟）
+ *       ⑧ 设置页 ⑨ 通用组件（Toast / 确认框）
+ * ===================================================================== */
+
+/* ---------- ① 常量与状态 ---------- */
+
+// 报表类型元信息：新增「半年/年度」等类型只需在此扩展，与正式实现思路一致
+const TYPES = {
+  daily:     { label: '日报',     desc: '记录每天的工作内容、日期类型与加班时长', ai: false },
+  weekly:    { label: '周报',     desc: '汇总一周日报，可一键 AI 生成初稿',       ai: true },
+  monthly:   { label: '月度总结', desc: '汇总当月日报，可一键 AI 生成初稿',       ai: true },
+  quarterly: { label: '季度总结', desc: '汇总季度日报，可一键 AI 生成初稿',       ai: true },
+};
+
+// 日期类型元信息：tag 样式类 + 显示名
+const DAY_TYPES = {
+  workday: { label: '工作日',       cls: 'tag-workday' },
+  weekend: { label: '周末',         cls: 'tag-weekend' },
+  holiday: { label: '法定节假日',   cls: 'tag-holiday' },
+};
+
+const state = {
+  view: 'list',       // 当前视图：list | edit | settings
+  type: 'daily',      // 当前列表展示的报表类型
+  page: 1, pageSize: 10,
+  filters: { keyword: '', dayType: '', from: '', to: '' },
+  editing: null,      // 编辑中的报表对象；null = 新建
+  daytypeTouched: false, // 用户是否手动改过日期类型（未改过则跟随日期智能默认）
+};
+
+/* ---------- ② 模拟数据 ---------- */
+
+// 2026 年已公布的法定节假日/调休样例（原型演示用；正式版由用户手动选择）
+const HOLIDAY_MAP = {
+  '2026-10-01': 'holiday', '2026-10-02': 'holiday', '2026-10-03': 'holiday',
+  '2026-10-04': 'holiday', '2026-10-05': 'holiday', '2026-10-06': 'holiday',
+  '2026-10-07': 'holiday', '2026-10-08': 'holiday',
+  '2026-10-10': 'workday', '2026-10-11': 'workday', // 国庆调休补班（周六/日）
+};
+
+const WORK_POOL = [
+  '完成订单中心 v2.0 接口联调', '修复线上支付回调偶发失败问题', '评审 PRD 并输出技术方案',
+  '排查慢 SQL 并添加三条索引', '编写用户导出功能单元测试', '整理线上告警处理手册',
+  '优化首页首屏加载速度', '数据迁移脚本编写与验证', '与测试对齐回归用例',
+  '修复权限校验越权漏洞', '参加需求评审会', '编写周报生成 Prompt 模板',
+  '重构消息推送去重逻辑', '联调风控接口回调', '修复导入 Excel 日期解析 bug',
+];
+
+const pad = n => String(n).padStart(2, '0');
+const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = s => new Date(s + 'T00:00:00');
+const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+const mdot = d => `${d.getMonth() + 1}.${pad(d.getDate())}`;
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+/** 依据日期给出日期类型智能默认：节假日表 > 周末 > 工作日 */
+function smartDayType(dateStr) {
+  if (HOLIDAY_MAP[dateStr]) return HOLIDAY_MAP[dateStr];
+  const wd = parse(dateStr).getDay();
+  return (wd === 0 || wd === 6) ? 'weekend' : 'workday';
+}
+
+function dailyContent(main, other) {
+  return `## 今日完成\n- ${main}\n- ${other}\n\n## 明日计划\n- 继续推进剩余联调项\n\n## 问题与风险\n- 无`;
+}
+
+/** 生成从 2026-07-13 至今的模拟日报（跳过部分天数模拟「没写」） */
+function buildDailies() {
+  const list = [];
+  const d = parse('2026-07-13');
+  const today = parse(fmt(new Date()));
+  let i = 0;
+  while (d < today) {
+    const ds = fmt(d);
+    const seed = i * 7 % 13; // 伪随机但稳定，保证每次打开原型数据一致
+    if (seed % 9 !== 0) { // 约 1/9 的日子「没写日报」
+      const main = WORK_POOL[(i * 3) % WORK_POOL.length];
+      const other = WORK_POOL[(i * 5 + 4) % WORK_POOL.length];
+      const ot = seed % 5 === 0 ? (seed % 7) * 0.5 : 0;
+      list.push({
+        id: 1000 + i, type: 'daily', title: main,
+        period_start: ds, period_end: ds,
+        day_type: smartDayType(ds), overtime_hours: ot,
+        content: dailyContent(main, other),
+        updated_at: ds + ' 21:0' + (seed % 10),
+      });
+    }
+    d.setDate(d.getDate() + 1); i++;
+  }
+  return list.sort((a, b) => b.period_start.localeCompare(a.period_start));
+}
+
+function buildPeriodics(type) {
+  const list = [];
+  const now = new Date();
+  if (type === 'weekly') {
+    // 从 2026-07-13（周一）开始逐周生成
+    const d = parse('2026-07-13');
+    while (d < now) {
+      const end = new Date(d); end.setDate(end.getDate() + 6);
+      if (fmt(end) < fmt(now)) {
+        list.push({
+          id: 2000 + list.length, type, title: `周报（${mdot(d)} - ${mdot(end)}）`,
+          period_start: fmt(d), period_end: fmt(end), day_type: 'workday', overtime_hours: 0,
+          content: `## 本周总结\n### 核心产出\n- ${pick(WORK_POOL)}\n- ${pick(WORK_POOL)}\n\n### 下周计划\n- ${pick(WORK_POOL)}`,
+          updated_at: fmt(end) + ' 18:30',
+        });
+      }
+      d.setDate(d.getDate() + 7);
+    }
+  } else if (type === 'monthly') {
+    for (let m = 6; m <= 11; m++) { // 2026-07 ~ 2026-12
+      const s = new Date(2026, m, 1), e = new Date(2026, m + 1, 0);
+      list.push({
+        id: 3000 + list.length, type, title: `${s.getFullYear()} 年 ${s.getMonth() + 1} 月度总结`,
+        period_start: fmt(s), period_end: fmt(e), day_type: 'workday', overtime_hours: 0,
+        content: `## 本月总结\n### 核心产出\n- ${pick(WORK_POOL)}\n- ${pick(WORK_POOL)}\n- ${pick(WORK_POOL)}\n\n### 反思\n- 需求拆分粒度可以更细`,
+        updated_at: fmt(e) + ' 20:00',
+      });
+    }
+  } else {
+    list.push(
+      { id: 4001, type, title: '2026 年第三季度总结', period_start: '2026-07-01', period_end: '2026-09-30', day_type: 'workday', overtime_hours: 0, content: '## 季度总结\n### 里程碑\n- 订单中心 v2.0 上线\n\n### 数据\n- 需求交付 23 个，线上事故 0 起', updated_at: '2026-10-09 19:00' },
+      { id: 4002, type, title: '2026 年第四季度总结', period_start: '2026-10-01', period_end: '2026-12-31', day_type: 'workday', overtime_hours: 0, content: '## 季度总结（进行中）\n### 里程碑\n- 支付稳定性专项收尾中', updated_at: '2026-12-10 19:00' },
+    );
+  }
+  return list.sort((a, b) => b.period_start.localeCompare(a.period_start));
+}
+
+const MOCK = {
+  daily: buildDailies(),
+  weekly: buildPeriodics('weekly'),
+  monthly: buildPeriodics('monthly'),
+  quarterly: buildPeriodics('quarterly'),
+};
+
+/* ---------- ③ 工具函数 ---------- */
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => document.querySelectorAll(sel);
+const icon = name => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
+const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** 极简 Markdown 渲染：标题 / 列表 / 加粗 / 段落（原型预览够用） */
+function miniMd(src) {
+  const lines = esc(src).split('\n');
+  let html = '', inUl = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^###\s+/.test(t)) { if (inUl) { html += '</ul>'; inUl = false; } html += `<h4>${t.slice(4)}</h4>`; }
+    else if (/^##\s+/.test(t)) { if (inUl) { html += '</ul>'; inUl = false; } html += `<h3>${t.slice(3)}</h3>`; }
+    else if (/^-\s+/.test(t)) { if (!inUl) { html += '<ul>'; inUl = true; } html += `<li>${t.slice(2).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</li>`; }
+    else if (t === '') { if (inUl) { html += '</ul>'; inUl = false; } }
+    else { if (inUl) { html += '</ul>'; inUl = false; } html += `<p>${t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>`; }
+  }
+  if (inUl) html += '</ul>';
+  return html || '<p style="color:var(--text-muted)">（空）</p>';
+}
+
+function toast(msg, type = 'success') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = icon(type === 'success' ? 'i-check-c' : type === 'error' ? 'i-x-c' : 'i-info-c') + esc(msg);
+  $('#toast-wrap').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 240); }, 2400);
+}
+
+function confirmBox(msg) {
+  return new Promise(resolve => {
+    $('#cf-msg').textContent = msg;
+    $('#cf-mask').classList.add('open');
+    const done = v => { $('#cf-mask').classList.remove('open'); resolve(v); cleanup(); };
+    const yes = () => done(true), no = () => done(false);
+    function cleanup() { $('#cf-yes').removeEventListener('click', yes); $('#cf-no').removeEventListener('click', no); }
+    $('#cf-yes').addEventListener('click', yes);
+    $('#cf-no').addEventListener('click', no);
+  });
+}
+
+/* ---------- ④ 侧边菜单 ---------- */
+
+$('#menu').addEventListener('click', e => {
+  const btn = e.target.closest('.menu-item');
+  if (!btn || btn.disabled) return;
+  const { action, type } = btn.dataset;
+  if (action === 'today') { openEdit(null, 'daily', fmt(new Date())); return; }
+  if (action === 'settings') { switchView('settings'); return; }
+  state.type = type; state.page = 1;
+  switchView('list'); renderList();
+});
+
+function switchView(name) {
+  state.view = name;
+  $$('.view').forEach(v => v.classList.remove('active'));
+  $('#view-' + name).classList.add('active');
+  // 菜单高亮同步
+  $$('.menu-item').forEach(m => {
+    m.classList.toggle('active',
+      (state.view === 'settings' && m.dataset.action === 'settings') ||
+      (state.view === 'list' && m.dataset.action === 'list' && m.dataset.type === state.type));
+  });
+}
+
+/* ---------- ⑤ 列表视图 ---------- */
+
+function getListData() {
+  const f = state.filters;
+  return MOCK[state.type].filter(r => {
+    if (f.keyword && !(r.title.includes(f.keyword) || r.content.includes(f.keyword))) return false;
+    if (state.type === 'daily' && f.dayType && r.day_type !== f.dayType) return false;
+    if (f.from && r.period_start < f.from) return false;
+    if (f.to && r.period_start > f.to) return false;
+    return true;
+  });
+}
+
+function renderList() {
+  const meta = TYPES[state.type];
+  $('#list-title').textContent = meta.label;
+  $('#list-desc').textContent = meta.desc;
+  $('#btn-ai').style.display = meta.ai ? '' : 'none'; // 日报手写，不提供 AI 生成
+  $('#btn-export').innerHTML = icon('i-download') + '导出 Word';
+  $('#btn-ai').innerHTML = icon('i-spark') + `AI 生成${meta.label === '日报' ? '' : meta.label}`;
+  $('#f-daytype-wrap').style.display = state.type === 'daily' ? '' : 'none';
+
+  // 表头：日报多「日期类型 / 加班」两列，其余类型显示「期间」
+  const isDaily = state.type === 'daily';
+  $('#list-thead').innerHTML = isDaily
+    ? '<tr><th style="width:150px">日期</th><th style="width:110px">日期类型</th><th>标题</th><th style="width:70px">加班</th><th>内容摘要</th><th style="width:130px">更新时间</th><th style="width:120px">操作</th></tr>'
+    : `<tr><th style="width:190px">期间</th><th>标题</th><th>内容摘要</th><th style="width:130px">更新时间</th><th style="width:120px">操作</th></tr>`;
+
+  // 筛选 + 分页
+  const rows = getListData();
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / state.pageSize));
+  if (state.page > pages) state.page = pages;
+  const slice = rows.slice((state.page - 1) * state.pageSize, state.page * state.pageSize);
+
+  $('#list-tbody').innerHTML = slice.length ? slice.map(r => {
+    const range = r.period_start === r.period_end
+      ? r.period_start
+      : `${r.period_start.slice(5).replace('-', '.')} ~ ${r.period_end.slice(5).replace('-', '.')}`;
+    const dt = DAY_TYPES[r.day_type];
+    const ot = r.overtime_hours > 0
+      ? `<span class="overtime">${r.overtime_hours}h</span>`
+      : '<span class="overtime-zero">—</span>';
+    return `<tr>
+      <td class="td-date">${isDaily ? r.period_start + '<span class="td-week">周' + WEEK_CN[parse(r.period_start).getDay()] + '</span>' : range}</td>
+      ${isDaily ? `<td><span class="tag ${dt.cls}"><span class="tag-dot"></span>${dt.label}</span></td>` : ''}
+      <td class="td-title" data-open="${r.id}">${esc(r.title)}</td>
+      ${isDaily ? `<td>${ot}</td>` : ''}
+      <td class="td-summary">${esc(r.content.replace(/[#\-*\n]/g, ' ').trim().slice(0, 40))}</td>
+      <td class="td-date">${r.updated_at}</td>
+      <td><div class="row-actions">
+        <button class="icon-btn" data-open="${r.id}" aria-label="编辑" title="编辑">${icon('i-edit')}</button>
+        <button class="icon-btn" data-export="${r.id}" aria-label="导出 Word" title="导出 Word">${icon('i-download')}</button>
+        <button class="icon-btn danger" data-del="${r.id}" aria-label="删除" title="删除">${icon('i-trash')}</button>
+      </div></td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="${isDaily ? 7 : 5}"><div class="empty">${icon('i-empty')}<p>暂无数据，点击右上角「新建」${meta.ai ? '或「AI 生成」' : ''}开始</p></div></td></tr>`;
+
+  renderPagination(total, pages);
+}
+
+/** 分页条：总数 / 每页 / 页码（超过 5 页出现省略号） */
+function renderPagination(total, pages) {
+  const btn = (p, label, dis, act) =>
+    `<button class="page-btn${act ? ' active' : ''}" data-page="${p}" ${dis ? 'disabled' : ''}>${label ?? p}</button>`;
+  let nums = '';
+  const cur = state.page;
+  const start = Math.max(1, Math.min(cur - 2, pages - 4));
+  const end = Math.min(pages, start + 4);
+  if (start > 1) nums += btn(1) + '<span class="page-ellipsis">…</span>';
+  for (let p = start; p <= end; p++) nums += btn(p, null, false, p === cur);
+  if (end < pages) nums += '<span class="page-ellipsis">…</span>' + btn(pages);
+
+  $('#pagination').innerHTML = `
+    <span class="page-total">共 ${total} 条</span>
+    <select class="select" id="pg-size" aria-label="每页条数">
+      ${[10, 20, 50].map(n => `<option value="${n}" ${n === state.pageSize ? 'selected' : ''}>${n} 条/页</option>`).join('')}
+    </select>
+    ${btn(cur - 1, icon('i-chev-l'), cur <= 1)}
+    ${nums}
+    ${btn(cur + 1, icon('i-chev-r'), cur >= pages)}`;
+}
+
+// 列表事件委托：翻页 / 行点击 / 操作按钮 / 每页条数
+$('#view-list').addEventListener('click', async e => {
+  const pg = e.target.closest('.page-btn');
+  if (pg && !pg.disabled && pg.dataset.page) { state.page = +pg.dataset.page; renderList(); return; }
+  const open = e.target.closest('[data-open]');
+  if (open) { openEdit(MOCK[state.type].find(r => r.id === +open.dataset.open)); return; }
+  const exp = e.target.closest('[data-export]');
+  if (exp) { toast('已导出：' + MOCK[state.type].find(r => r.id === +exp.dataset.export).title + '.docx（原型模拟）', 'info'); return; }
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    const id = +del.dataset.del;
+    if (await confirmBox('确定删除该条记录吗？删除后不可恢复。')) {
+      MOCK[state.type] = MOCK[state.type].filter(r => r.id !== id);
+      renderList(); toast('删除成功');
+    }
+  }
+});
+$('#view-list').addEventListener('change', e => {
+  if (e.target.id === 'pg-size') { state.pageSize = +e.target.value; state.page = 1; renderList(); }
+});
+
+// 筛选按钮
+$('#f-search').addEventListener('click', () => {
+  state.filters = {
+    keyword: $('#f-keyword').value.trim(), dayType: $('#f-daytype').value,
+    from: $('#f-from').value, to: $('#f-to').value,
+  };
+  state.page = 1; renderList();
+});
+$('#f-reset').addEventListener('click', () => {
+  ['f-keyword', 'f-daytype', 'f-from', 'f-to'].forEach(id => $('#' + id).value = '');
+  state.filters = { keyword: '', dayType: '', from: '', to: '' };
+  state.page = 1; renderList();
+});
+// 回车即查询
+$('#f-keyword').addEventListener('keydown', e => { if (e.key === 'Enter') $('#f-search').click(); });
+
+// 头部按钮
+$('#btn-new').addEventListener('click', () => openEdit(null, state.type));
+$('#btn-ai').addEventListener('click', () => openAiDialog(state.type));
+$('#btn-export').addEventListener('click', () => toast('已按当前筛选导出 ' + getListData().length + ' 条（原型模拟）', 'info'));
+
+/* ---------- ⑥ 编辑视图 ---------- */
+
+let aiDraftPending = false; // 是否有待采用的 AI 草稿标记（用于返回提示演示）
+
+/**
+ * 打开编辑视图
+ * @param report 已有记录（编辑）；null = 新建
+ * @param type   报表类型
+ * @param presetDate 新建日报时可指定日期（「今日日报」入口）
+ */
+function openEdit(report, type = state.type, presetDate) {
+  state.editing = report;
+  const isDaily = (report ? report.type : type) === 'daily';
+  $('#edit-title').textContent = report ? `编辑${TYPES[report.type].label}` : `新建${TYPES[type].label}`;
+  $('#e-daily-extra').style.display = isDaily ? '' : 'none';
+  $('#e-period-row').style.display = isDaily ? 'none' : '';
+
+  if (report) {
+    $('#e-title').value = report.title;
+    $('#e-content').value = report.content;
+    if (isDaily) { $('#e-date').value = report.period_start; setDayTypeRadio(report.day_type); $('#e-overtime').value = report.overtime_hours; }
+    else { $('#e-pstart').value = report.period_start; $('#e-pend').value = report.period_end; }
+  } else {
+    $('#e-title').value = ''; $('#e-content').value = '';
+    if (isDaily) {
+      const ds = presetDate || fmt(new Date());
+      $('#e-date').value = ds;
+      state.daytypeTouched = false;          // 新建时重置，跟随智能默认
+      setDayTypeRadio(smartDayType(ds));     // 智能默认：周一~五工作日 / 周末 / 节假日表
+      $('#e-overtime').value = 0;
+    } else {
+      $('#e-pstart').value = ''; $('#e-pend').value = '';
+    }
+  }
+  setEditorMode('edit');
+  switchView('edit');
+}
+
+/** 设置日期类型单选的选中态与样式 */
+function setDayTypeRadio(val) {
+  $$('#e-daytype input').forEach(r => {
+    r.checked = r.value === val;
+    r.closest('.radio-pill').classList.toggle('checked', r.value === val);
+  });
+  // 智能默认提示：若当前选中值与日期推算一致则灰提示，手动改过则提醒
+  const hint = $('#e-date-hint');
+  const auto = smartDayType($('#e-date').value || fmt(new Date()));
+  hint.textContent = state.daytypeTouched && val !== auto
+    ? '已手动调整日期类型（调休补班 / 法定节假日请以此为准）'
+    : '周六 / 周日自动识别为「周末」，法定节假日与调休补班请手动调整';
+  hint.className = 'form-hint' + (state.daytypeTouched && val !== auto ? ' warn' : '');
+}
+
+// 日期变化 → 智能默认日期类型（用户未手动改过时）
+$('#e-date').addEventListener('change', () => {
+  if (!state.daytypeTouched) setDayTypeRadio(smartDayType($('#e-date').value));
+});
+// 用户点击单选 → 标记手动指定
+$('#e-daytype').addEventListener('change', () => {
+  state.daytypeTouched = true;
+  setDayTypeRadio(document.querySelector('#e-daytype input:checked').value);
+});
+// 加班时长 ± 0.5 步进
+$('#ot-minus').addEventListener('click', () => { $('#e-overtime').value = Math.max(0, (+$('#e-overtime').value || 0) - 0.5); });
+$('#ot-plus').addEventListener('click', () => { $('#e-overtime').value = Math.min(24, (+$('#e-overtime').value || 0) + 0.5); });
+
+// 编辑 / 预览切换
+$('#md-toggle').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  setEditorMode(b.dataset.mode);
+});
+function setEditorMode(mode) {
+  $$('#md-toggle button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  $('#e-content').style.display = mode === 'edit' ? '' : 'none';
+  $('#e-preview').style.display = mode === 'preview' ? '' : 'none';
+  if (mode === 'preview') $('#e-preview').innerHTML = miniMd($('#e-content').value);
+}
+
+$('#btn-back').addEventListener('click', () => { state.page = 1; switchView('list'); renderList(); });
+$('#btn-cancel').addEventListener('click', () => { state.page = 1; switchView('list'); renderList(); });
+
+$('#btn-save').addEventListener('click', () => {
+  const isDaily = state.editing ? state.editing.type === 'daily' : $('#e-daily-extra').style.display !== 'none';
+  const title = $('#e-title').value.trim();
+  if (!title) { toast('请填写标题', 'error'); $('#e-title').focus(); return; }
+  const content = $('#e-content').value.trim();
+  if (!content) { toast('请填写正文内容', 'error'); return; }
+
+  let type = state.editing ? state.editing.type : (isDaily ? 'daily' : state.type);
+  let rec;
+  if (state.editing) {
+    rec = state.editing;
+    rec.title = title; rec.content = content; rec.updated_at = fmt(new Date()) + ' ' + new Date().toTimeString().slice(0, 5);
+    if (isDaily) {
+      rec.period_start = rec.period_end = $('#e-date').value;
+      rec.day_type = document.querySelector('#e-daytype input:checked').value;
+      rec.overtime_hours = +$('#e-overtime').value || 0;
+    } else {
+      rec.period_start = $('#e-pstart').value; rec.period_end = $('#e-pend').value;
+    }
+  } else {
+    rec = {
+      id: Date.now(), type, title, content,
+      updated_at: fmt(new Date()) + ' ' + new Date().toTimeString().slice(0, 5),
+    };
+    if (isDaily) {
+      rec.period_start = rec.period_end = $('#e-date').value;
+      rec.day_type = document.querySelector('#e-daytype input:checked').value;
+      rec.overtime_hours = +$('#e-overtime').value || 0;
+    } else {
+      rec.period_start = $('#e-pstart').value; rec.period_end = $('#e-pend').value;
+      rec.day_type = 'workday'; rec.overtime_hours = 0;
+    }
+    MOCK[type].unshift(rec);
+  }
+  MOCK[type].sort((a, b) => b.period_start.localeCompare(a.period_start));
+  state.type = type; aiDraftPending = false;
+  toast('保存成功');
+  state.page = 1; switchView('list'); renderList();
+});
+
+/* ---------- ⑦ AI 生成对话框 ---------- */
+
+let streamTimer = null;
+let streamFullText = '';
+
+// 模拟生成的周报全文（正式版由模型流式返回）
+const AI_FAKE = {
+  weekly: `## 本周工作总结（12.07 - 12.13）
+
+### 一、核心产出
+1. 完成订单中心 v2.0 接口联调，覆盖 32 个接口，联调通过率 100%；
+2. 修复线上支付回调偶发失败问题，失败率由 0.8% 降至 0.02%；
+3. 落地 3 条慢 SQL 索引优化，核心查询平均耗时 1.2s → 180ms。
+
+### 二、协作与风险
+- 与测试组对齐回归用例 156 条，阻塞项清零；
+- 风险：第三方风控接口配额下月收紧，已提交扩容申请。
+
+### 三、下周计划
+- 启动数据迁移脚本灰度发布；
+- 完成会员模块技术方案评审。
+
+---
+本周加班 4.5h（工作日 2.5h / 周末 2h），已按类型记录。`,
+  monthly: `## 2026 年 11 月度总结
+
+### 一、核心产出
+1. 支付稳定性专项收尾，线上事故 0 起；
+2. 数据迁移脚本完成开发与预发验证，灰度 10% 流量；
+3. 输出并评审 3 份技术方案文档。
+
+### 二、数据表现
+- 需求交付 21 个，按期率 95%；
+- 平均加班 1.8h/工作日。
+
+### 三、下月计划
+- 迁移全量切换；启动 Q1 性能优化专项。`,
+  quarterly: `## 2026 年第四季度总结
+
+### 一、里程碑
+- 支付稳定性专项上线，回调失败率降至 0.02%；
+- 数据迁移灰度 10% → 100% 切换完成。
+
+### 二、数据
+- 需求交付 58 个；线上事故 1 起（P3，已复盘）；
+- 季度加班合计 38.5h（工作日 26h / 周末 10.5h / 节假日 2h）。
+
+### 三、展望
+- Q1 聚焦性能优化与告警治理。`,
+};
+
+/** 打开 AI 对话框，默认定位到当前列表类型对应的时间段 */
+function openAiDialog(fromType) {
+  const t = TYPES[fromType] && TYPES[fromType].ai ? fromType : 'weekly';
+  $('#ai-type').value = t;
+  fillQuickPeriods();
+  $('#ai-output-wrap').style.display = 'none';
+  $('#ai-adopt').style.display = 'none';
+  $('#ai-regen').style.display = 'none';
+  $('#ai-generate').disabled = false;
+  updateMaterialInfo();
+  $('#ai-mask').classList.add('open');
+}
+
+/** 按类型生成快捷时间段按钮 */
+function fillQuickPeriods() {
+  const t = $('#ai-type').value;
+  const now = new Date();
+  const monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  const lastMonday = new Date(monday); lastMonday.setDate(monday.getDate() - 7);
+  const monthFirst = new Date(now.getFullYear(), now.getMonth(), 1);
+  const lastMonthFirst = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+  const q = Math.floor(now.getMonth() / 3);
+  const qFirst = new Date(now.getFullYear(), q * 3, 1);
+  const lastQFirst = new Date(now.getFullYear(), (q - 1) * 3, 1);
+  const lastQEnd = new Date(now.getFullYear(), q * 3, 0);
+
+  const lastSunday = new Date(monday); lastSunday.setDate(monday.getDate() - 1); // 本周一前一天 = 上周日
+  const periods = t === 'weekly'
+    ? { '本周': [monday, now], '上周': [lastMonday, lastSunday] }
+    : t === 'monthly'
+      ? { '本月': [monthFirst, now], '上月': [lastMonthFirst, lastMonthEnd] }
+      : { '本季度': [qFirst, now], '上季度': [lastQFirst, lastQEnd] };
+
+  $('#ai-quick').innerHTML = Object.entries(periods)
+    .map(([k, [s, e]]) => `<button class="chip" data-from="${fmt(s)}" data-to="${fmt(e)}">${k}</button>`)
+    .join('');
+  // 默认高亮第一个
+  const first = $('#ai-quick .chip');
+  if (first) { first.classList.add('active'); $('#ai-from').value = first.dataset.from; $('#ai-to').value = first.dataset.to; }
+}
+
+/** 统计时间段内日报素材数量并展示提示 */
+function updateMaterialInfo() {
+  const from = $('#ai-from').value, to = $('#ai-to').value;
+  const n = MOCK.daily.filter(r => r.period_start >= from && r.period_start <= to).length;
+  const box = $('#ai-material');
+  box.classList.toggle('zero', n === 0);
+  box.querySelector('span').textContent = n > 0
+    ? `已找到 ${n} 篇日报素材（${from} ~ ${to}），生成时将全部作为上下文提供给模型`
+    : `该时间段内没有日报素材，请先补写日报或调整时间段`;
+}
+
+$('#ai-quick').addEventListener('click', e => {
+  const chip = e.target.closest('.chip'); if (!chip) return;
+  $$('#ai-quick .chip').forEach(c => c.classList.remove('active'));
+  chip.classList.add('active');
+  $('#ai-from').value = chip.dataset.from; $('#ai-to').value = chip.dataset.to;
+  updateMaterialInfo();
+});
+$('#ai-type').addEventListener('change', () => { fillQuickPeriods(); updateMaterialInfo(); });
+['ai-from', 'ai-to'].forEach(id => $('#' + id).addEventListener('change', () => {
+  $$('#ai-quick .chip').forEach(c => c.classList.remove('active'));
+  updateMaterialInfo();
+}));
+
+/** 模拟流式输出：逐块打字机效果（正式版为 SSE 逐 token 推送） */
+$('#ai-generate').addEventListener('click', () => {
+  const from = $('#ai-from').value, to = $('#ai-to').value;
+  if (!from || !to) { toast('请选择时间段', 'error'); return; }
+  if (MOCK.daily.filter(r => r.period_start >= from && r.period_start <= to).length === 0) {
+    toast('该时间段没有日报素材，无法生成', 'error'); return;
+  }
+  streamFullText = AI_FAKE[$('#ai-type').value];
+  $('#ai-output-wrap').style.display = '';
+  $('#ai-generate').disabled = true;
+  $('#ai-adopt').style.display = 'none';
+  $('#ai-regen').style.display = 'none';
+  const box = $('#ai-stream');
+  box.textContent = '';
+
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) { box.textContent = streamFullText; finishStream(); return; }
+
+  let i = 0;
+  clearInterval(streamTimer);
+  streamTimer = setInterval(() => {
+    // 每次追加 2~5 个字符，模拟 token 粒度
+    i += 2 + Math.floor(Math.random() * 4);
+    box.innerHTML = esc(streamFullText.slice(0, i)) + '<span class="cursor"></span>';
+    box.scrollTop = box.scrollHeight;
+    if (i >= streamFullText.length) { clearInterval(streamTimer); finishStream(); }
+  }, 24);
+});
+
+function finishStream() {
+  $('#ai-stream').textContent = streamFullText;
+  $('#ai-generate').disabled = false;
+  $('#ai-adopt').style.display = '';
+  $('#ai-regen').style.display = '';
+}
+
+$('#ai-regen').addEventListener('click', () => $('#ai-generate').click());
+
+/** 采用：关闭对话框，带入草稿打开编辑视图 */
+$('#ai-adopt').addEventListener('click', () => {
+  clearInterval(streamTimer);
+  const type = $('#ai-type').value;
+  const from = $('#ai-from').value, to = $('#ai-to').value;
+  $('#ai-mask').classList.remove('open');
+  aiDraftPending = true;
+  // 以「新建」形式打开并预填草稿
+  openEdit(null, type);
+  $('#e-title').value = `${TYPES[type].label}（${from.slice(5).replace('-', '.')} - ${to.slice(5).replace('-', '.')}）`;
+  $('#e-pstart').value = from; $('#e-pend').value = to;
+  $('#e-content').value = streamFullText;
+  setEditorMode('preview'); // 采用后默认进预览，先看整体效果
+  toast('已带入草稿，编辑确认后保存');
+});
+
+$('#ai-close').addEventListener('click', closeAi);
+$('#ai-cancel').addEventListener('click', closeAi);
+$('#ai-mask').addEventListener('click', e => { if (e.target === $('#ai-mask')) closeAi(); });
+function closeAi() { clearInterval(streamTimer); $('#ai-mask').classList.remove('open'); }
+
+/* ---------- ⑧ 设置页 ---------- */
+
+$('#s-eye').addEventListener('click', () => {
+  const k = $('#s-apikey');
+  k.type = k.type === 'password' ? 'text' : 'password';
+});
+$('#s-test').addEventListener('click', function () {
+  const btn = this;
+  btn.disabled = true;
+  btn.innerHTML = '<svg class="spin"><use href="#i-refresh"/></svg>测试中…';
+  setTimeout(() => {
+    btn.disabled = false;
+    btn.innerHTML = '<svg><use href="#i-check-c"/></svg>测试连接';
+    toast('连接成功 · 模型 ' + $('#s-model').value + ' 可用（原型模拟）');
+  }, 900);
+});
+$('#s-save').addEventListener('click', () => toast('设置已保存（原型模拟）'));
+
+/* ---------- ⑨ 初始化 ---------- */
+
+renderList();
+</script>
+</body>
+</html>
