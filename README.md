@@ -1,63 +1,119 @@
-# MooLog 🐄 牛马日志
+<div align="center">
 
-> **Moo** = 牛叫声，**Log** = 日志 —— 把「牛马」的「牛」具象化，打工人的日报本。
+# MooLog 🐄
 
-MooLog 是一个单机桌面应用（Electron）：平时记录日报，周报 / 月度总结 / 季度总结一键 AI 生成，导出 Word。数据本地 SQLite 单文件存储，零安装、零运维，复制一个文件即完成备份。
+**牛马日志 · 打工人自己的工作日志**
 
-## 功能规划
+Moo = 牛的叫声，Log = 日志 —— 把「牛马」的「牛」具象化。
 
-| 功能 | 说明 | 状态 |
-|---|---|---|
-| 日报记录 | 标题 / 日期 / Markdown 正文 | 🚧 开发中 |
-| 日期类型与加班 | 工作日 / 周末 / 法定节假日（周末智能默认）+ 加班时长，对齐劳动合同 1.5 / 2 / 3 倍加班工资口径 | 🚧 开发中 |
-| 分页查询 | 按类型 / 关键词 / 日期范围 / 日期类型筛选分页 | 🚧 开发中 |
-| AI 一键生成 | 汇总时间段内日报生成周/月/季报初稿，支持「领导要求」约束输入（字数限制、结构等），流式输出 | 🚧 开发中 |
-| 导出 Word | 单篇或按筛选批量导出 .docx | 🚧 开发中 |
-| 统计面板 | 加班时长按日期类型聚合、倍率折算 | 📋 二期 |
-| 更多类型 | 半年 / 年度总结（类型配置化扩展，零迁移） | 📋 二期 |
+本地优先 · AI 辅助 · 开源免费 · 你的数据你做主
 
-## 技术栈
+</div>
 
-- **桌面框架**：Electron + electron-vite（TypeScript）
-- **前端**：Vue 3 + Element Plus
-- **存储**：SQLite（better-sqlite3，嵌入式单文件，存于用户数据目录）
-- **AI**：OpenAI 兼容协议（可配 baseURL / API Key / 模型名，兼容 GLM、DeepSeek、Qwen、Kimi 等）
-- **导出**：docx（纯 JS 生成 .docx，无需安装 Office）
+---
 
-## 快速开始
+给认真工作的普通人，一本真正属于自己的工作日志：平时记录**日报**（含日期类型与加班时长），**周报 / 月度 / 季度总结**一键 AI 生成初稿，随时导出 Word。数据以 SQLite 单文件存在你自己的电脑上，零安装、零运维，复制一个文件即完成备份。
+
+> 认真记录，按时下班；牛马，也有草原。
+
+## ✨ 功能特性
+
+- 📝 **多类型工作记录** —— 日报 / 周报 / 月度总结 / 季度总结统一管理，类型配置化扩展（半年、年度已在路上）
+- ⏰ **加班留痕** —— 日报区分工作日 / 周末 / 法定节假日（周末智能默认），记录加班时长，对齐劳动合同 1.5 / 2 / 3 倍加班工资口径，为统计与劳动权益保留依据
+- 🔍 **分页查询** —— 关键词（标题/正文）、日期类型、日期范围组合筛选
+- 🤖 **AI 一键生成** —— 汇总时间段内真实日报生成周/月/季报初稿，OpenAI 兼容协议自由换模型，支持「领导要求 / 字数限制」等自由约束，流式输出，AI 不直接落库
+- 📄 **导出 Word** —— 单篇导出 .docx，无需安装 Office
+- 🎨 **四套主题** —— 草原放牛（默认）/ 清爽蓝 / 深夜码农 / 牛皮纸本
+- 🔒 **本地优先** —— 无账号、无云端、不上传你的工作
+
+## 📸 预览
+
+> 以下为设计原型阶段截图，正式版视觉一致。
+
+| 日报工作台（统计条 + 表格） | 系统设置 · 关于 |
+|---|---|
+| ![](prototype/preview/10-品牌升级-日报工作台.png) | ![](prototype/preview/12-品牌升级-系统设置与关于.png) |
+
+## 🚀 快速开始
 
 ```bash
-# 依赖安装（已配置国内镜像：registry / Electron 二进制 / better-sqlite3）
-npm install
-
-# 开发模式（启动 Electron 窗口 + 热更新）
-npm run dev
-
-# 单元测试（DAO 层，纯 Node 环境）
-npm test
-
-# 打包 Windows 安装包
-npm dist
+git clone https://gitee.com/yangyao742425545/moolog.git
+cd moolog
+npm install        # 已配置国内镜像（registry / Electron 二进制 / better-sqlite3）
+npm run dev        # 启动 Electron 窗口（热更新）
 ```
 
-> 首次使用 AI 生成前，请到「设置 → AI 助手」填写 OpenAI 兼容服务的 Base URL / API Key / 模型名。
+其他命令：
 
-### 交互原型
+| 命令 | 说明 |
+|---|---|
+| `npm test` | DAO 层单元测试（vitest，纯 Node 环境） |
+| `npm run build` | 三段构建（main / preload / renderer） |
+| `npm run dist` | 打包 Windows 安装包（nsis） |
 
-设计阶段的单文件零依赖原型保留在 [prototype/index.html](prototype/index.html)，可用浏览器直接打开体验：列表分页、日报编辑（含日期类型智能默认与加班时长）、AI 生成对话框（流式输出模拟）与设置页布局。原型右下角悬浮按钮可实时切换 2 布局 × 3 列表风格 × 4 色调（正式版当前实现侧边菜单 + 表格 + 四主题切换，其余二期开放）。
+### ⚙️ 配置 AI
 
-## 目录结构（规划）
+首次使用 AI 生成前，到「设置 → AI 助手」填写任意 OpenAI 兼容服务：
+
+| 服务商 | Base URL | 模型示例 |
+|---|---|---|
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
+| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| 月之暗面 Kimi | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
+
+API Key 仅保存在本机 SQLite 中，不经过任何第三方。
+
+## 📁 目录结构
 
 ```
 moolog/
-├── prototype/        # HTML 交互原型（布局与交互确认用）
 ├── src/
-│   ├── main/         # Electron 主进程：数据库 DAO、AI 调用、Word 导出、IPC
-│   ├── preload/      # contextBridge 类型化桥接（window.moolog.*）
-│   └── renderer/     # Vue 3 界面
-└── docs/             # 设计文档
+│   ├── shared/          # 跨进程类型契约（IPC 出入参实体，中文注释）
+│   ├── main/            # Electron 主进程
+│   │   ├── db/          #   SQLite（WAL）+ report/settings DAO
+│   │   ├── services/    #   AI 流式生成（SSE）/ Word 导出
+│   │   └── ipc.ts       #   IPC 路由注册
+│   ├── preload/         # contextBridge 白名单桥接（window.moolog）
+│   └── renderer/        # Vue 3 界面
+│       └── src/
+│           ├── views/       # 列表 / 编辑 / 系统设置
+│           ├── components/  # AI 生成对话框
+│           ├── config/      # 报表类型与日期算法
+│           └── styles/      # 主题（CSS 变量 + Element Plus 桥接）
+├── tests/               # DAO 单元测试
+├── prototype/           # 设计阶段 HTML 交互原型（单文件，浏览器可直接打开）
+└── docs/                # 文档（规划中）
 ```
 
-## License
+## 🛠️ 技术栈
 
-TBD
+Electron 45 · Vue 3 · Element Plus · TypeScript · electron-vite · better-sqlite3 · docx · marked · vitest · electron-builder
+
+## 🗺️ 路线图
+
+- [x] 日报 CRUD + 分页筛选 + 统计概览条（加班按倍率口径）
+- [x] 日期类型智能默认（周末自动识别，节假日手动）
+- [x] 周 / 月 / 季报 AI 流式生成 + 领导要求约束
+- [x] Word 导出 + 系统设置中心（外观 / AI / 数据 / 关于）
+- [ ] 时间线 / 双栏列表风格，顶部导航布局
+- [ ] 统计面板：加班时长与折算工资可视化
+- [ ] 半年 / 年度总结类型
+- [ ] 数据备份与 Markdown 批量导出
+- [ ] 系统托盘 + 开机自启
+
+## 🤝 参与贡献
+
+欢迎 Issue 与 PR：提需求前请先看一眼路线图里是否已有计划。提交信息建议使用约定式格式（`feat:` / `fix:` / `docs:` / `refactor:`）。
+
+## 📄 License
+
+[MIT](./LICENSE) © 2026 yangyao
+
+---
+
+<div align="center">
+
+**MooLog** —— 把每一天，过成有迹可循的成长。🐄
+
+</div>

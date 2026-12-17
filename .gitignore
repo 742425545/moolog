@@ -1,20 +1,36 @@
-# 依赖与构建产物
+# ---------- 依赖 ----------
 node_modules/
-dist/
+
+# ---------- 构建产物（out = electron-vite 输出，release = electron-builder 安装包） ----------
 out/
+dist/
 release/
+coverage/
 
-# 日志与临时文件
+# ---------- 日志与临时文件 ----------
 *.log
+logs/
 tmp/
+*.tsbuildinfo
 
-# 工具缓存
+# ---------- 环境与本地密钥 ----------
+.env
+.env.*
+!.env.example
+
+# ---------- 编辑器 / IDE ----------
+.idea/
+.vscode/
+*.suo
+*.njsproj
+*.sln
+*.sw?
+
+# ---------- 工具缓存 ----------
 .playwright-mcp/
+.eslintcache
 
-# 系统文件
+# ---------- 操作系统 ----------
 .DS_Store
 Thumbs.db
-
-# 本地环境配置（如后续有 .env 本地密钥）
-.env
-.env.local
+desktop.ini
