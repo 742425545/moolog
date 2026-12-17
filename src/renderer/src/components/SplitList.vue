@@ -43,7 +43,8 @@ watch(current, () => { if (scrollRef.value) scrollRef.value.scrollTop = 0 })
         <div class="si-title">{{ r.title }}</div>
         <div class="si-meta">
           <span>{{ isDaily ? r.periodStart.slice(5).replace('-', '/') + ' 周' + WEEK_CN[parseDate(r.periodStart).getDay()] : r.periodStart.slice(5) + ' ~ ' + r.periodEnd.slice(5) }}</span>
-          <span v-if="r.overtimeHours > 0" class="si-ot">{{ r.overtimeHours }}h</span>
+          <span v-if="r.overtimeHours > 0" class="si-ot">+{{ r.overtimeHours }}h</span>
+          <span v-else-if="isDaily && r.workHours > 0" style="color: var(--text-muted)">{{ r.workHours }}h</span>
           <span v-if="isDaily" class="si-dot" :class="r.dayType" :title="r.dayType === 'workday' ? '工作日' : r.dayType === 'weekend' ? '周末' : '法定节假日'" />
         </div>
       </div>
@@ -54,7 +55,8 @@ watch(current, () => { if (scrollRef.value) scrollRef.value.scrollTop = 0 })
       <div class="sd-meta">
         <span v-if="isDaily" class="daytype-tag" :class="`daytype-${current.dayType}`"><span class="dot" />{{ current.dayType === 'workday' ? '工作日' : current.dayType === 'weekend' ? '周末' : '法定节假日' }}</span>
         <span>{{ current.periodStart }}{{ current.periodStart !== current.periodEnd ? ' ~ ' + current.periodEnd : '' }}</span>
-        <span v-if="current.overtimeHours > 0" class="ot-badge">加班 {{ current.overtimeHours }}h</span>
+        <span v-if="current.overtimeHours > 0" class="ot-badge">工作 {{ current.workHours }}h · 加班 {{ current.overtimeHours }}h</span>
+        <span v-else-if="isDaily && current.workHours > 0">工作 {{ current.workHours }}h · 无加班</span>
         <span>更新于 {{ current.updatedAt }}</span>
       </div>
       <div ref="scrollRef" class="sd-content md-preview" v-html="previewHtml" />

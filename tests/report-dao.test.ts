@@ -18,6 +18,7 @@ function daily(over: Partial<ReportSaveRequest> = {}): ReportSaveRequest {
     periodStart: '2026-12-10',
     periodEnd: '2026-12-10',
     dayType: 'workday',
+    workHours: 8,
     overtimeHours: 0,
     ...over
   }
@@ -96,16 +97,33 @@ describe('报表 DAO', () => {
     expect(s.weekendHoliday).toBe(5)
   })
 
-  it('加班汇总：可选范围过滤 + 三桶分计', () => {
-    saveReport(db, daily({ dayType: 'workday', overtimeHours: 1.5, periodStart: '2026-11-20', periodEnd: '2026-11-20' }))
-    saveReport(db, daily({ dayType: 'weekend', overtimeHours: 2, periodStart: '2026-12-05', periodEnd: '2026-12-05' }))
-    saveReport(db, daily({ dayType: 'holiday', overtimeHours: 3, periodStart: '2026-12-08', periodEnd: '2026-12-08' }))
+  it('加班汇总：可选范围过滤 + 三桶分计 + 工时合计', () => {
+    saveReport(db, daily({ dayType: 'workday', workHours: 9.5, overtimeHours: 1.5, periodStart: '2026-11-20', periodEnd: '2026-11-20' }))
+    saveReport(db, daily({ dayType: 'weekend', workHours: 2, overtimeHours: 2, periodStart: '2026-12-05', periodEnd: '2026-12-05' }))
+    saveReport(db, daily({ dayType: 'holiday', workHours: 3, overtimeHours: 3, periodStart: '2026-12-08', periodEnd: '2026-12-08' }))
     saveReport(db, daily({ periodStart: '2026-12-10', periodEnd: '2026-12-10' })) // 无加班，计入篇数
     const all = overtimeSummary(db)
-    expect(all).toEqual({ count: 4, total: 6.5, workday: 1.5, weekend: 2, holiday: 3 })
+    expect(all).toEqual({ count: 4, workTotal: 22.5, total: 6.5, workday: 1.5, weekend: 2, holiday: 3 })
     const dec = overtimeSummary(db, '2026-12-01', '2026-12-31')
     expect(dec.count).toBe(3)
     expect(dec.total).toBe(5)
+  })
+
+  it('老库迁移：无 work_hours 列的旧表自动补列且默认 0', () => {
+    // 模拟 v0.1 老库结构
+    db.exec('DROP TABLE report')
+    db.exec(`CREATE TABLE report (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '', period_start TEXT NOT NULL, period_end TEXT NOT NULL,
+      day_type TEXT NOT NULL DEFAULT 'workday', overtime_hours REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+    db.prepare(`INSERT INTO report (type,title,period_start,period_end,created_at,updated_at)
+                VALUES ('daily','旧数据','2026-11-01','2026-11-01','x','x')`).run()
+    migrate(db) // 幂等迁移应补列
+    const r = saveReport(db, daily()) // 新数据写入不报错
+    expect(r.workHours).toBe(8)
+    const old = listReports(db, { type: 'daily', keyword: '旧数据', page: 1, pageSize: 10 }).items[0]
+    expect(old.workHours).toBe(0) // 老数据默认 0（未记录）
   })
 
   it('按月加班明细：分组聚合、月份升序', () => {

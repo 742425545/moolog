@@ -43,6 +43,7 @@ export async function buildReportDocx(report: {
   periodStart: string
   periodEnd: string
   dayType: string
+  workHours: number
   overtimeHours: number
   content: string
 }): Promise<Buffer> {
@@ -53,6 +54,7 @@ export async function buildReportDocx(report: {
   ]
   if (report.type === 'daily') {
     meta.push(`日期类型：${DAY_TYPE_LABEL[report.dayType] ?? report.dayType}`)
+    if (report.workHours > 0) meta.push(`当日工作：${report.workHours} 小时`)
     if (report.overtimeHours > 0) meta.push(`加班：${report.overtimeHours} 小时`)
   }
   const doc = new Document({

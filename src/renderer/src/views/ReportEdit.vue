@@ -30,10 +30,12 @@ const title = ref('')
 const periodStart = ref('')
 const periodEnd = ref('')
 const dayType = ref<DayType>('workday')
+const workHours = ref(0)
 const overtimeHours = ref(0)
 const content = ref('')
-/** 用户是否手动改过日期类型（未改过则跟随日期智能默认） */
+/** 用户是否手动改过日期类型 / 工时（未改过则跟随智能默认） */
 const daytypeTouched = ref(false)
+const workHoursTouched = ref(false)
 const previewMode = ref<'edit' | 'preview'>('edit')
 
 /** 日期类型选项 */
@@ -49,13 +51,36 @@ const dateHint = computed(() => {
   return '周六 / 周日自动识别为「周末」，法定节假日与调休补班请手动调整'
 })
 
-/** 日期变化 → 智能默认日期类型（用户未手动改过时） */
+/** 日期变化 → 智能默认日期类型与工时（用户未手动改过时） */
 watch(
   () => periodStart.value,
   (ds) => {
-    if (isDaily.value && !daytypeTouched.value && ds) dayType.value = smartDayType(ds)
+    if (!isDaily.value || !ds) return
+    if (!daytypeTouched.value) dayType.value = smartDayType(ds)
+    if (!workHoursTouched.value) workHours.value = defaultWorkHours(dayType.value)
   }
 )
+
+/** 日期类型手动切换 → 工时跟随默认（工作日 8，周末/节假日 0），除非用户改过工时 */
+watch(
+  () => dayType.value,
+  (t) => {
+    if (!workHoursTouched.value) workHours.value = defaultWorkHours(t)
+  }
+)
+
+/** 智能默认工时：工作日按标准 8 小时，周末/节假日默认未出勤 */
+function defaultWorkHours(t: DayType): number {
+  return t === 'workday' ? 8 : 0
+}
+
+/** 是否加班（加班时长 > 0 即视为有加班；关闭开关时清零） */
+const hasOvertime = computed({
+  get: () => overtimeHours.value > 0,
+  set: (v: boolean) => {
+    overtimeHours.value = v ? Math.max(overtimeHours.value, 1) : 0
+  }
+})
 
 /** Markdown 预览 HTML（内联渲染） */
 const previewHtml = computed(() => marked.parse(content.value || '_（空）_', { async: false }) as string)
@@ -67,8 +92,10 @@ async function load(): Promise<void> {
     title.value = ''
     content.value = ''
     daytypeTouched.value = false
+    workHoursTouched.value = false
     if (isDaily.value) {
       periodStart.value = route.query.today === '1' ? fmtDate(new Date()) : ''
+      workHours.value = 8
       overtimeHours.value = 0
     } else {
       periodStart.value = ''
@@ -89,8 +116,10 @@ async function load(): Promise<void> {
   periodStart.value = r.periodStart
   periodEnd.value = r.periodEnd
   dayType.value = r.dayType
+  workHours.value = r.workHours
   overtimeHours.value = r.overtimeHours
   daytypeTouched.value = true // 编辑已有记录不覆盖用户上次的选择
+  workHoursTouched.value = true
 }
 
 /** 保存：校验 → 提交 → 返回列表 */
@@ -106,6 +135,7 @@ async function save(): Promise<void> {
     periodStart: periodStart.value,
     periodEnd: isDaily.value ? periodStart.value : periodEnd.value,
     dayType: dayType.value,
+    workHours: workHours.value,
     overtimeHours: overtimeHours.value
   })
   ElMessage.success('保存成功')
@@ -148,31 +178,42 @@ watch(() => route.fullPath, () => void load())
           <el-input v-model="title" placeholder="例如：订单中心联调 + 慢 SQL 优化" maxlength="100" show-word-limit />
         </el-form-item>
 
-        <!-- 日报专属：日期 + 日期类型 + 加班时长 -->
-        <div v-if="isDaily" style="display: grid; grid-template-columns: 220px 1fr 220px; gap: 18px; margin-bottom: 18px">
-          <el-form-item label="日期" required>
-            <el-date-picker
-              v-model="periodStart"
-              type="date"
-              value-format="YYYY-MM-DD"
-              placeholder="选择日期"
-              style="width: 100%"
-              :clearable="false"
-            />
-            <div style="font-size: 12px; color: var(--text-muted); line-height: 1.55; margin-top: 4px">{{ dateHint }}</div>
-          </el-form-item>
-          <el-form-item label="日期类型">
-            <el-radio-group v-model="dayType" @change="daytypeTouched = true">
-              <el-radio-button v-for="opt in DAY_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
-                {{ opt.label }}{{ opt.value === 'workday' ? ' · 1.5x' : opt.value === 'weekend' ? ' · 2x' : ' · 3x' }}
-              </el-radio-button>
-            </el-radio-group>
-            <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">用于加班统计：工作日 1.5 倍 / 周末 2 倍 / 法定节假日 3 倍</div>
-          </el-form-item>
-          <el-form-item label="加班时长（小时）">
-            <el-input-number v-model="overtimeHours" :min="0" :max="24" :step="0.5" :precision="1" style="width: 100%" />
-            <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">按 0.5 小时递进，不加班保持 0</div>
-          </el-form-item>
+        <!-- 日报专属：日期 + 日期类型 / 工时 + 是否加班 + 加班时长 -->
+        <div v-if="isDaily">
+          <div style="display: grid; grid-template-columns: 220px 1fr; gap: 18px; margin-bottom: 4px">
+            <el-form-item label="日期" required>
+              <el-date-picker
+                v-model="periodStart"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择日期"
+                style="width: 100%"
+                :clearable="false"
+              />
+              <div style="font-size: 12px; color: var(--text-muted); line-height: 1.55; margin-top: 4px">{{ dateHint }}</div>
+            </el-form-item>
+            <el-form-item label="日期类型">
+              <el-radio-group v-model="dayType" @change="daytypeTouched = true">
+                <el-radio-button v-for="opt in DAY_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}{{ opt.value === 'workday' ? ' · 加班 1.5x' : opt.value === 'weekend' ? ' · 加班 2x' : ' · 加班 3x' }}
+                </el-radio-button>
+              </el-radio-group>
+              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">倍率只作用于加班部分：工作日 8 小时内为正常工时，超出才算加班。</div>
+            </el-form-item>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 150px 1fr; gap: 18px; margin-bottom: 18px">
+            <el-form-item label="当日工作时长（小时）">
+              <el-input-number v-model="workHours" :min="0" :max="24" :step="0.5" :precision="1" style="width: 100%" @change="workHoursTouched = true" />
+              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">当天实际干了几个小时，工作日默认 8</div>
+            </el-form-item>
+            <el-form-item label="是否加班">
+              <el-switch v-model="hasOvertime" size="large" style="margin-top: 4px" />
+            </el-form-item>
+            <el-form-item label="加班时长（小时）">
+              <el-input-number v-model="overtimeHours" :min="hasOvertime ? 0.5 : 0" :max="12" :step="0.5" :precision="1" :disabled="!hasOvertime" style="width: 100%" />
+              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">按 0.5 小时递进；关闭开关即无加班</div>
+            </el-form-item>
+          </div>
         </div>
 
         <!-- 非日报：期间范围 -->

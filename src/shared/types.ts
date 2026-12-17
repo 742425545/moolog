@@ -29,7 +29,9 @@ export interface Report {
   periodEnd: string
   /** 日期类型（仅日报有意义，其余类型恒为 workday） */
   dayType: DayType
-  /** 当日加班时长（小时，0.5 步进；仅日报有意义） */
+  /** 当日工作总时长（小时，仅日报；工作日通常为 8，周末/节假日未出勤为 0） */
+  workHours: number
+  /** 当日加班时长（小时，0.5 步进；仅日报有意义，>0 即视为有加班） */
   overtimeHours: number
   /** 创建时间 YYYY-MM-DD HH:mm */
   createdAt: string
@@ -50,6 +52,8 @@ export interface ReportSaveRequest {
   periodEnd: string
   /** 仅日报；新建日报由前端按日期智能默认后传入 */
   dayType: DayType
+  /** 仅日报；当日工作总时长 */
+  workHours: number
   /** 仅日报；不加班传 0 */
   overtimeHours: number
 }
@@ -142,6 +146,8 @@ export interface StatsSettings {
 export interface OvertimeSummary {
   /** 时间段内日报篇数 */
   count: number
+  /** 工作总时长合计（小时） */
+  workTotal: number
   /** 加班总时长（小时） */
   total: number
   workday: number

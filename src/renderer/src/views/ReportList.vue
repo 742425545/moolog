@@ -206,10 +206,11 @@ onMounted(() => {
             <el-link :underline="false" style="font-weight: 600; color: var(--text)" @click="openEdit(row)">{{ row.title }}</el-link>
           </template>
         </el-table-column>
-        <el-table-column v-if="isDaily" label="加班" width="80">
+        <el-table-column v-if="isDaily" label="工时 / 加班" width="120">
           <template #default="{ row }">
-            <span v-if="row.overtimeHours > 0" class="ot-badge">{{ row.overtimeHours }}h</span>
-            <span v-else style="color: var(--text-muted)">—</span>
+            <span style="font-size: 12px; color: var(--text-secondary)">{{ row.workHours }}h</span>
+            <span v-if="row.overtimeHours > 0" class="ot-badge" style="margin-left: 5px">+{{ row.overtimeHours }}h</span>
+            <span v-else style="color: var(--text-muted); font-size: 11px; margin-left: 5px">无加班</span>
           </template>
         </el-table-column>
         <el-table-column label="内容摘要" min-width="220" show-overflow-tooltip>

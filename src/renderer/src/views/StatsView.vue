@@ -15,7 +15,7 @@ const router = useRouter()
 const ranges = statsRanges()
 const activeRange = ref(0)
 const customRange = ref<[string, string] | null>(null)
-const summary = ref<OvertimeSummary>({ count: 0, total: 0, workday: 0, weekend: 0, holiday: 0 })
+const summary = ref<OvertimeSummary>({ count: 0, workTotal: 0, total: 0, workday: 0, weekend: 0, holiday: 0 })
 const months = ref<MonthlyOvertime[]>([])
 const statsSettings = ref<StatsSettings>({ hourlyRate: 0, multiplier: { workday: 1.5, weekend: 2, holiday: 3 } })
 
@@ -109,12 +109,13 @@ onMounted(async () => {
     </el-card>
 
     <!-- 汇总卡 -->
-    <div class="stats-bar" style="grid-template-columns: repeat(5, 1fr)">
+    <div class="stats-bar" style="grid-template-columns: repeat(6, 1fr)">
       <div class="stat-card"><div class="stat-ico">📄</div><div><div class="stat-val">{{ summary.count }}<small>篇</small></div><div class="stat-label">日报篇数</div></div></div>
+      <div class="stat-card"><div class="stat-ico">🕗</div><div><div class="stat-val">{{ fmtHours(summary.workTotal) }}<small>h</small></div><div class="stat-label">出勤合计</div></div></div>
       <div class="stat-card warn"><div class="stat-ico">⏰</div><div><div class="stat-val">{{ fmtHours(summary.total) }}<small>h</small></div><div class="stat-label">加班合计</div></div></div>
-      <div class="stat-card"><div class="stat-ico">📅</div><div><div class="stat-val">{{ fmtHours(summary.workday) }}<small>h</small></div><div class="stat-label">工作日 ×{{ statsSettings.multiplier.workday }}</div></div></div>
-      <div class="stat-card"><div class="stat-ico">🌤</div><div><div class="stat-val">{{ fmtHours(summary.weekend) }}<small>h</small></div><div class="stat-label">周末 ×{{ statsSettings.multiplier.weekend }}</div></div></div>
-      <div class="stat-card"><div class="stat-ico">🎉</div><div><div class="stat-val">{{ fmtHours(summary.holiday) }}<small>h</small></div><div class="stat-label">法定节假日 ×{{ statsSettings.multiplier.holiday }}</div></div></div>
+      <div class="stat-card"><div class="stat-ico">📅</div><div><div class="stat-val">{{ fmtHours(summary.workday) }}<small>h</small></div><div class="stat-label">工作日加班 ×{{ statsSettings.multiplier.workday }}</div></div></div>
+      <div class="stat-card"><div class="stat-ico">🌤</div><div><div class="stat-val">{{ fmtHours(summary.weekend) }}<small>h</small></div><div class="stat-label">周末加班 ×{{ statsSettings.multiplier.weekend }}</div></div></div>
+      <div class="stat-card"><div class="stat-ico">🎉</div><div><div class="stat-val">{{ fmtHours(summary.holiday) }}<small>h</small></div><div class="stat-label">节假日加班 ×{{ statsSettings.multiplier.holiday }}</div></div></div>
     </div>
 
     <!-- 折算加班费 -->

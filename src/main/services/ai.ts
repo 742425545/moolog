@@ -34,11 +34,17 @@ function buildSystemPrompt(req: AiGenerateRequest, promptSettings: PromptSetting
   return lines.join('\n')
 }
 
-/** 构建用户消息：时间段 + 每篇日报素材 */
+/** 构建用户消息：时间段 + 每篇日报素材（含工时与加班信息） */
 function buildUserPrompt(db: DatabaseType, req: AiGenerateRequest): { text: string; materialCount: number } {
   const material = listDailyMaterial(db, req.fromDate, req.toDate)
   const body = material
-    .map((m) => `【${m.date}】${m.title}\n${m.content}`)
+    .map((m) => {
+      const meta: string[] = []
+      if (m.workHours > 0) meta.push(`当日工作 ${m.workHours} 小时`)
+      if (m.overtimeHours > 0) meta.push(`加班 ${m.overtimeHours} 小时`)
+      const metaLine = meta.length ? `（${meta.join('，')}）` : ''
+      return `【${m.date}】${m.title}${metaLine}\n${m.content}`
+    })
     .join('\n\n')
   const text = `时间段：${req.fromDate} 至 ${req.toDate}\n共 ${material.length} 篇日报素材：\n\n${body}`
   return { text, materialCount: material.length }

@@ -13,7 +13,7 @@ import type {
   ReportSaveRequest
 } from '../../shared/types'
 
-/** 建表（幂等，可重复执行） */
+/** 建表 + 列迁移（幂等，可重复执行；老库自动补新列） */
 export function migrate(db: DatabaseType): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS report (
@@ -34,6 +34,11 @@ export function migrate(db: DatabaseType): void {
       value TEXT NOT NULL
     );
   `)
+  // v0.2：新增当日工作时长列（已有库自动补列，老数据默认 0 表示未记录）
+  const cols = db.prepare('PRAGMA table_info(report)').all() as Array<{ name: string }>
+  if (!cols.find((c) => c.name === 'work_hours')) {
+    db.exec('ALTER TABLE report ADD COLUMN work_hours REAL NOT NULL DEFAULT 0')
+  }
 }
 
 /** 数据库行 → 实体（snake_case → camelCase） */
@@ -46,6 +51,7 @@ function rowToReport(r: Record<string, unknown>): Report {
     periodStart: r.period_start as string,
     periodEnd: r.period_end as string,
     dayType: r.day_type as DayType,
+    workHours: (r.work_hours as number | undefined) ?? 0,
     overtimeHours: r.overtime_hours as number,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string
@@ -96,14 +102,14 @@ export function saveReport(db: DatabaseType, req: ReportSaveRequest): Report {
   if (req.id != null) {
     const r = db
       .prepare(`UPDATE report SET title=@title, content=@content, period_start=@periodStart, period_end=@periodEnd,
-                day_type=@dayType, overtime_hours=@overtimeHours, updated_at=@now WHERE id=@id`)
+                day_type=@dayType, work_hours=@workHours, overtime_hours=@overtimeHours, updated_at=@now WHERE id=@id`)
       .run({ ...req, now })
     if (r.changes === 0) throw new Error(`更新的报表不存在：id=${req.id}`)
     return getReport(db, req.id)!
   }
   const r = db
-    .prepare(`INSERT INTO report (type,title,content,period_start,period_end,day_type,overtime_hours,created_at,updated_at)
-              VALUES (@type,@title,@content,@periodStart,@periodEnd,@dayType,@overtimeHours,@now,@now)`)
+    .prepare(`INSERT INTO report (type,title,content,period_start,period_end,day_type,work_hours,overtime_hours,created_at,updated_at)
+              VALUES (@type,@title,@content,@periodStart,@periodEnd,@dayType,@workHours,@overtimeHours,@now,@now)`)
     .run({ ...req, now })
   return getReport(db, Number(r.lastInsertRowid))!
 }
@@ -113,19 +119,20 @@ export function deleteReport(db: DatabaseType, id: number): boolean {
   return db.prepare('DELETE FROM report WHERE id = ?').run(id).changes > 0
 }
 
-/** AI 生成素材：时间段内（含边界）的日报日期、类型、加班与正文，按日期升序 */
+/** AI 生成素材：时间段内（含边界）的日报日期、类型、工时、加班与正文，按日期升序 */
 export function listDailyMaterial(
   db: DatabaseType,
   fromDate: string,
   toDate: string
-): Array<{ date: string; dayType: DayType; overtimeHours: number; content: string; title: string }> {
+): Array<{ date: string; dayType: DayType; workHours: number; overtimeHours: number; content: string; title: string }> {
   const rows = db
-    .prepare(`SELECT period_start AS date, day_type, overtime_hours, content, title FROM report
+    .prepare(`SELECT period_start AS date, day_type, work_hours, overtime_hours, content, title FROM report
               WHERE type='daily' AND period_start >= ? AND period_start <= ? ORDER BY period_start ASC`)
     .all(fromDate, toDate) as Record<string, unknown>[]
   return rows.map((r) => ({
     date: r.date as string,
     dayType: r.day_type as DayType,
+    workHours: (r.work_hours as number | undefined) ?? 0,
     overtimeHours: r.overtime_hours as number,
     content: r.content as string,
     title: r.title as string
@@ -157,11 +164,12 @@ export function monthlyOvertimeStats(
  */
 export function overtimeSummary(db: DatabaseType, from?: string, to?: string): OvertimeSummary {
   const rows = db
-    .prepare(`SELECT day_type, overtime_hours FROM report
+    .prepare(`SELECT day_type, work_hours, overtime_hours FROM report
               WHERE type='daily' AND period_start >= COALESCE(@from, '') AND period_start <= COALESCE(@to, '9999-12-31')`)
-    .all({ from, to }) as Array<{ day_type: DayType; overtime_hours: number }>
-  const s: OvertimeSummary = { count: rows.length, total: 0, workday: 0, weekend: 0, holiday: 0 }
+    .all({ from, to }) as Array<{ day_type: DayType; work_hours: number | null; overtime_hours: number }>
+  const s: OvertimeSummary = { count: rows.length, workTotal: 0, total: 0, workday: 0, weekend: 0, holiday: 0 }
   for (const r of rows) {
+    s.workTotal += r.work_hours ?? 0
     s.total += r.overtime_hours
     s[r.day_type] += r.overtime_hours
   }

@@ -67,6 +67,7 @@ export async function exportAllMarkdown(db: DatabaseType): Promise<{ ok: boolean
     const meta: string[] = [`> ${TYPE_LABEL[type]} · ${r.period_start}${r.period_start !== r.period_end ? ` 至 ${r.period_end}` : ''}`]
     if (type === 'daily') {
       meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as string] ?? r.day_type}`)
+      if ((r.work_hours as number) > 0) meta.push(`> 当日工作：${r.work_hours} 小时`)
       if ((r.overtime_hours as number) > 0) meta.push(`> 加班：${r.overtime_hours} 小时`)
     }
     const file = path.join(dir, safeName(String(r.period_start) + ' ' + String(r.title)) + '.md')
