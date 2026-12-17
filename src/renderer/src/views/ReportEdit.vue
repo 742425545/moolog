@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 报表编辑视图：新建 / 编辑复用（route.params.id = new 表示新建）。
- * 日报：日期选择后智能默认日期类型（周一~五工作日 / 周六日周末），
+ * 日报：日期选择后智能默认日期类型（周一~五工作日 / 周六日休息日），
  * 法定节假日与调休补班由用户手动调整；加班时长 0.5 步进。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -9,7 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { marked } from 'marked'
-import { REPORT_TYPES, fmtDate, smartDayType } from '../config/reports'
+import { DAY_TYPE_LABEL, REPORT_TYPES, fmtDate, smartDayType } from '../config/reports'
 import type { DayType, Report, ReportType } from '@shared/types'
 
 const route = useRoute()
@@ -38,17 +38,19 @@ const daytypeTouched = ref(false)
 const workHoursTouched = ref(false)
 const previewMode = ref<'edit' | 'preview'>('edit')
 
-/** 日期类型选项（含加班倍率文案） */
-const DAY_TYPE_OPTIONS: Array<{ value: DayType; label: string; rate: string }> = [
-  { value: 'workday', label: '工作日', rate: '加班 1.5x' },
-  { value: 'weekend', label: '周末', rate: '加班 2x' },
-  { value: 'holiday', label: '法定节假日', rate: '加班 3x' }
-]
+/** 日期类型选项：由共享标签派生，避免两处维护 */
+const DAY_TYPE_OPTIONS = (Object.entries(DAY_TYPE_LABEL) as Array<[DayType, string]>).map(([value, label]) => ({ value, label }))
 
 /** 日期类型提示文案 */
 const dateHint = computed(() => {
-  if (daytypeTouched.value) return '已手动调整日期类型（法定节假日 / 调休补班以此为准）'
-  return '周六 / 周日自动识别为「周末」，法定节假日与调休补班请手动调整'
+  if (daytypeTouched.value) return '已手动调整（法定节假日 / 调休补班以此为准）'
+  return '周六 / 周日自动识别为「休息日」，法定节假日请手动调整'
+})
+
+/** 出勤区块标题：休息日来加班时给出明确场景提示 */
+const attendanceTitle = computed(() => {
+  if (dayType.value === 'workday') return '当日出勤'
+  return overtimeHours.value > 0 ? '当日出勤 · 休息日加班' : '当日出勤 · 未出勤'
 })
 
 /** 日期变化 → 智能默认日期类型（用户未手动改过时）；工时联动由下方 dayType watch 接管 */
@@ -60,7 +62,7 @@ watch(
   }
 )
 
-/** 日期类型切换（含智能默认触发）→ 工时跟随默认（工作日 8，周末/节假日 0），除非用户改过工时 */
+/** 日期类型切换（含智能默认触发）→ 工时跟随默认（工作日 8，休息日/节假日 0），除非用户改过工时 */
 watch(
   () => dayType.value,
   (t) => {
@@ -68,7 +70,7 @@ watch(
   }
 )
 
-/** 智能默认工时：工作日按标准 8 小时，周末/节假日默认未出勤 */
+/** 智能默认工时：工作日按标准 8 小时，休息日 / 法定节假日默认未出勤 */
 function defaultWorkHours(t: DayType): number {
   return t === 'workday' ? 8 : 0
 }
@@ -79,6 +81,11 @@ const hasOvertime = computed({
   set: (v: boolean) => {
     overtimeHours.value = v ? Math.max(overtimeHours.value, 1) : 0
   }
+})
+
+/** 休息日 / 节假日打开加班开关时，若工时仍为 0 则按加班时长补上（来加班必然有时长） */
+watch(hasOvertime, (on) => {
+  if (on && dayType.value !== 'workday' && workHours.value === 0) workHours.value = overtimeHours.value
 })
 
 /** Markdown 预览 HTML（内联渲染） */
@@ -164,6 +171,102 @@ onBeforeUnmount(() => window.removeEventListener('moolog:draft', onDraft))
 watch(() => route.fullPath, () => void load())
 </script>
 
+<style scoped>
+/* 表单分区：轻量卡片——细边框 + 白底，只用左侧色条区分层级，避免灰底割裂感 */
+.form-block {
+  padding: 16px 20px 4px;
+  margin-bottom: 18px;
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  background: var(--card);
+  position: relative;
+}
+.form-block::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 14px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
+  opacity: .55;
+}
+.block-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.block-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+.block-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.block-foot {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 0 0 12px;
+  border-top: 1px dashed var(--border-light);
+  padding-top: 10px;
+  margin-top: 2px;
+}
+.block-grid {
+  display: grid;
+  gap: 18px;
+}
+.block-grid.two { grid-template-columns: 1fr 1fr; }
+
+/* 工时 + 加班：一行排布，加班做成带开关的胶囊区 */
+.hours-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 18px;
+  align-items: start;
+}
+.hours-item { margin-bottom: 14px }
+.hours-input { width: 100% }
+.ot-cell { margin-bottom: 14px }
+.ot-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+.ot-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  transition: border-color .18s, background .18s;
+}
+.ot-box.on {
+  border-color: var(--primary-tint-2);
+  background: var(--primary-tint);
+}
+.ot-text {
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ot-box.on .ot-text { color: var(--primary); font-weight: 600 }
+.ot-input { flex: 1; min-width: 110px }
+.ot-placeholder { font-size: 12px; color: var(--text-muted) }
+
+@media (max-width: 900px) {
+  .block-grid.two, .hours-row { grid-template-columns: 1fr; }
+  .block-head { flex-direction: column; gap: 4px; }
+}
+</style>
+
 <template>
   <div>
     <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 20px">
@@ -173,57 +276,98 @@ watch(() => route.fullPath, () => void load())
 
     <div class="form-card">
       <el-form label-position="top">
+        <!-- 标题：独立置顶，作为整篇的起点 -->
         <el-form-item label="标题" required>
-          <el-input v-model="title" placeholder="例如：订单中心联调 + 慢 SQL 优化" maxlength="100" show-word-limit />
+          <el-input
+            v-model="title"
+            size="large"
+            placeholder="一句话概括今天，例如：订单中心联调 + 慢 SQL 优化"
+            maxlength="100"
+            show-word-limit
+          />
         </el-form-item>
 
-        <!-- 日报专属：日期 + 日期类型 / 工时 + 是否加班 + 加班时长 -->
-        <div v-if="isDaily">
-          <div style="display: grid; grid-template-columns: 220px 1fr; gap: 18px; margin-bottom: 4px">
-            <el-form-item label="日期" required>
-              <el-date-picker
-                v-model="periodStart"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择日期"
-                style="width: 100%"
-                :clearable="false"
-              />
-              <div style="font-size: 12px; color: var(--text-muted); line-height: 1.55; margin-top: 4px">{{ dateHint }}</div>
-            </el-form-item>
-            <el-form-item label="日期类型">
-              <el-radio-group v-model="dayType" @change="daytypeTouched = true">
-                <el-radio-button v-for="opt in DAY_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
-                  {{ opt.label }} · {{ opt.rate }}
-                </el-radio-button>
-              </el-radio-group>
-              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">倍率只作用于加班部分：工作日 8 小时内为正常工时，超出才算加班。</div>
-            </el-form-item>
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr 150px 1fr; gap: 18px; margin-bottom: 18px">
-            <el-form-item label="当日工作时长（小时）">
-              <el-input-number v-model="workHours" :min="0" :max="24" :step="0.5" :precision="1" style="width: 100%" @change="workHoursTouched = true" />
-              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">当天实际干了几个小时，工作日默认 8</div>
-            </el-form-item>
-            <el-form-item label="是否加班">
-              <el-switch v-model="hasOvertime" size="large" style="margin-top: 4px" />
-            </el-form-item>
-            <el-form-item label="加班时长（小时）">
-              <el-input-number v-model="overtimeHours" :min="hasOvertime ? 0.5 : 0" :max="12" :step="0.5" :precision="1" :disabled="!hasOvertime" style="width: 100%" />
-              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">按 0.5 小时递进；关闭开关即无加班</div>
-            </el-form-item>
-          </div>
-        </div>
+        <!-- 日报专属：出勤信息（日期 / 类型 / 工时 / 加班 合为一区） -->
+        <template v-if="isDaily">
+          <section class="form-block">
+            <div class="block-head">
+              <span class="block-title">出勤信息</span>
+              <span class="block-note">{{ dateHint }}</span>
+            </div>
+
+            <div class="block-grid two">
+              <el-form-item label="日期" required>
+                <el-date-picker
+                  v-model="periodStart"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  placeholder="选择日期"
+                  style="width: 100%"
+                  :clearable="false"
+                />
+              </el-form-item>
+              <el-form-item label="日期类型">
+                <el-radio-group v-model="dayType" @change="daytypeTouched = true">
+                  <el-radio-button v-for="opt in DAY_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </el-radio-button>
+                </el-radio-group>
+              </el-form-item>
+            </div>
+
+            <div class="hours-row">
+              <el-form-item label="当日工作时长（小时）" class="hours-item">
+                <el-input-number
+                  v-model="workHours"
+                  :min="0"
+                  :max="24"
+                  :step="0.5"
+                  :precision="1"
+                  controls-position="right"
+                  class="hours-input"
+                  @change="workHoursTouched = true"
+                />
+              </el-form-item>
+
+              <div class="ot-cell">
+                <div class="ot-label">加班</div>
+                <div class="ot-box" :class="{ on: hasOvertime }">
+                  <el-switch v-model="hasOvertime" />
+                  <span class="ot-text">{{ hasOvertime ? '有加班' : '无加班' }}</span>
+                  <el-input-number
+                    v-if="hasOvertime"
+                    v-model="overtimeHours"
+                    :min="0.5"
+                    :max="12"
+                    :step="0.5"
+                    :precision="1"
+                    controls-position="right"
+                    class="ot-input"
+                  />
+                  <span v-else class="ot-placeholder">打开开关填时长</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="block-foot">{{ attendanceTitle }} · 加班只记超出正常工时的部分，统计时按日期类型自动折算</div>
+          </section>
+        </template>
 
         <!-- 非日报：期间范围 -->
-        <div v-else style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px">
-          <el-form-item label="开始日期" required>
-            <el-date-picker v-model="periodStart" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" style="width: 100%" :clearable="false" />
-          </el-form-item>
-          <el-form-item label="结束日期" required>
-            <el-date-picker v-model="periodEnd" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" style="width: 100%" :clearable="false" />
-          </el-form-item>
-        </div>
+        <section v-else class="form-block">
+          <div class="block-head">
+            <span class="block-title">统计期间</span>
+            <span class="block-note">该总结覆盖的日期范围</span>
+          </div>
+          <div class="block-grid two">
+            <el-form-item label="开始日期" required>
+              <el-date-picker v-model="periodStart" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" style="width: 100%" :clearable="false" />
+            </el-form-item>
+            <el-form-item label="结束日期" required>
+              <el-date-picker v-model="periodEnd" type="date" value-format="YYYY-MM-DD" placeholder="结束日期" style="width: 100%" :clearable="false" />
+            </el-form-item>
+          </div>
+        </section>
 
         <el-form-item required>
           <template #label>

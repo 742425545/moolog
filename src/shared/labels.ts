@@ -11,12 +11,16 @@ export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
   monthly: '月度总结',
   quarterly: '季度总结',
   halfYearly: '半年总结',
-  yearly: '年度总结'
+  yearly: '年度总结',
+  custom: '自定义总结'
 }
 
-/** 日期类型中文名（仅日报使用） */
+/**
+ * 日期类型中文名（仅日报使用）。
+ * 加班倍率（1.5 / 2 / 3 倍）是后台统计口径，不在界面展示。
+ */
 export const DAY_TYPE_LABEL: Record<DayType, string> = {
   workday: '工作日',
-  weekend: '周末',
+  weekend: '休息日',
   holiday: '法定节假日'
 }

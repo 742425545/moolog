@@ -20,28 +20,41 @@ const visible = computed({
 })
 
 /* ---- 表单状态 ---- */
+/** 可生成的总结类型：由 REPORT_TYPES 中 ai=true 的条目派生，避免两处维护 */
+const GENERATABLE_TYPES = (Object.keys(REPORT_TYPES) as ReportType[])
+  .filter((t) => REPORT_TYPES[t].ai)
+  .map((t) => ({ value: t, label: REPORT_TYPES[t].label }))
+const genType = ref<ReportType>(props.type)
+const customTitle = ref('')
 const fromDate = ref('')
 const toDate = ref('')
 const requirement = ref('')
 /** 素材篇数（时间段变化时实时统计） */
 const materialCount = ref(0)
 
-/** 快捷时间段（随类型变化） */
-const quicks = computed(() => quickPeriods(props.type))
+/** 快捷时间段（随所选类型变化） */
+const quicks = computed(() => quickPeriods(genType.value))
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      // 默认选中第一个快捷周期
-      const first = quicks.value[0]
-      fromDate.value = first.from
-      toDate.value = first.to
+      genType.value = props.type
+      customTitle.value = ''
+      resetPeriod()
       streamText.value = ''
       generating.value = false
-      void updateMaterial()
     }
   }
 )
+
+/** 切类型后重置为该类型的第一个快捷周期 */
+watch(genType, () => resetPeriod())
+
+function resetPeriod(): void {
+  const first = quicks.value[0]
+  fromDate.value = first.from
+  toDate.value = first.to
+}
 
 /** 应用快捷时间段 */
 function applyQuick(q: { from: string; to: string }): void {
@@ -65,10 +78,11 @@ const streamBox = ref<HTMLElement | null>(null)
 async function generate(): Promise<void> {
   if (!fromDate.value || !toDate.value) return void ElMessage.warning('请选择时间段')
   if (materialCount.value === 0) return void ElMessage.warning('该时间段没有日报素材，请先补写日报')
+  if (genType.value === 'custom' && !customTitle.value.trim()) return void ElMessage.warning('请填写总结名称')
   streamText.value = ''
   generating.value = true
   requestId = await window.moolog.ai.generate({
-    type: props.type,
+    type: genType.value,
     fromDate: fromDate.value,
     toDate: toDate.value,
     requirement: requirement.value
@@ -93,23 +107,29 @@ onBeforeUnmount(() => unsubscribe?.())
 
 /** 采用草稿 → 跳转编辑页（新建，预填内容） */
 async function adopt(): Promise<void> {
-  const label = REPORT_TYPES[props.type].label
+  const label = REPORT_TYPES[genType.value].label
   const from = fromDate.value.slice(5).replace('-', '.')
   const to = toDate.value.slice(5).replace('-', '.')
+  // 自定义总结用用户起的名字，其余类型用「类型（区间）」自动命名
+  const title = genType.value === 'custom'
+    ? customTitle.value.trim()
+    : `${label}（${from} - ${to}）`
   emit('update:modelValue', false)
-  await router.push({ name: 'edit', params: { type: props.type, id: 'new' } })
+  await router.push({ name: 'edit', params: { type: genType.value, id: 'new' } })
   // 通过路由 query 传递草稿（编辑页 onMounted 后写入表单）
-  window.dispatchEvent(new CustomEvent('moolog:draft', { detail: { title: `${label}（${from} - ${to}）`, periodStart: fromDate.value, periodEnd: toDate.value, content: streamText.value } }))
+  window.dispatchEvent(new CustomEvent('moolog:draft', { detail: { title, periodStart: fromDate.value, periodEnd: toDate.value, content: streamText.value } }))
   emit('adopted')
 }
 </script>
 
 <template>
   <el-dialog v-model="visible" :title="`AI 生成${REPORT_TYPES[type].label}`" width="680px" top="6vh">
-    <div style="display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 18px">
+    <div style="display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px">
       <div>
-        <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">报表类型</div>
-        <el-input :model-value="`${REPORT_TYPES[type].label}（自动）`" disabled />
+        <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">总结类型</div>
+        <el-select v-model="genType" style="width: 100%">
+          <el-option v-for="t in GENERATABLE_TYPES" :key="t.value" :label="t.label" :value="t.value" />
+        </el-select>
       </div>
       <div>
         <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">时间段 *</div>
@@ -127,6 +147,12 @@ async function adopt(): Promise<void> {
           <el-tag v-for="q in quicks" :key="q.label" style="cursor: pointer" @click="applyQuick(q)">{{ q.label }}</el-tag>
         </div>
       </div>
+    </div>
+
+    <!-- 自定义总结：名称由用户决定（述职 / 专项复盘 / 转正总结…） -->
+    <div v-if="genType === 'custom'" style="margin-top: 14px">
+      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">总结名称</div>
+      <el-input v-model="customTitle" maxlength="50" show-word-limit placeholder="例如：Q3 述职材料 / 支付稳定性专项复盘 / 转正总结" />
     </div>
 
     <div style="margin-top: 14px">

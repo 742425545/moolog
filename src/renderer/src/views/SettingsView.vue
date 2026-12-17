@@ -6,6 +6,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
 import CowMark from '../components/CowMark.vue'
+import { DEFAULT_STATS, monthlyToHourly } from '@shared/overtime'
 import type { AiSettings, AppearanceSettings, PromptSettings, StatsSettings } from '@shared/types'
 
 /* ---- 分类导航 ---- */
@@ -65,7 +66,7 @@ async function saveAi(): Promise<void> {
 }
 
 /* ---- 统计口径 ---- */
-const statsCfg = ref<StatsSettings>({ hourlyRate: 0, multiplier: { workday: 1.5, weekend: 2, holiday: 3 } })
+const statsCfg = ref<StatsSettings>({ ...DEFAULT_STATS, multiplier: { ...DEFAULT_STATS.multiplier } })
 
 async function saveStatsCfg(): Promise<void> {
   await window.moolog.settings.saveStats(statsCfg.value)
@@ -192,16 +193,21 @@ onMounted(async () => {
         <!-- 统计口径 -->
         <section v-if="activeTab === 'stats'" class="settings-section">
           <h3>统计口径</h3>
-          <p class="sec-desc">折算公式：分桶加班时长 × 倍率 × 时薪。倍率默认对齐劳动合同常见口径，可按你的合同调整。</p>
+          <p class="sec-desc">
+            加班费 = 加班时长 × 倍率 × 时薪，时薪由月薪自动换算：月薪 ÷ 21.75 天 ÷ 8 小时（劳社部发〔2008〕3 号法定月计薪天数）。倍率默认对齐《劳动合同法》第四十四条，可按你的合同调整。
+          </p>
           <el-form label-position="top" style="max-width: 520px">
-            <el-form-item label="时薪（元/小时，0 表示暂不折算金额）">
-              <el-input-number v-model="statsCfg.hourlyRate" :min="0" :max="100000" :step="1" :precision="2" style="width: 100%" />
+            <el-form-item label="月薪（元）">
+              <el-input-number v-model="statsCfg.monthlySalary" :min="0" :max="1000000" :step="500" :precision="0" style="width: 100%" />
+              <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px">
+                折算时薪：<b style="color: var(--primary)">¥ {{ monthlyToHourly(statsCfg.monthlySalary).toFixed(2) }} / 小时</b>
+              </div>
             </el-form-item>
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px">
               <el-form-item label="工作日倍率">
                 <el-input-number v-model="statsCfg.multiplier.workday" :min="1" :max="5" :step="0.1" :precision="1" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="周末倍率">
+              <el-form-item label="休息日倍率">
                 <el-input-number v-model="statsCfg.multiplier.weekend" :min="1" :max="5" :step="0.1" :precision="1" style="width: 100%" />
               </el-form-item>
               <el-form-item label="法定节假日倍率">
@@ -244,7 +250,7 @@ onMounted(async () => {
           </div>
           <div class="about-features">
             <div class="about-feature"><b>工作留痕，不止打卡</b><p>日报、周报、月度与季度总结统一管理，让每一份付出都有迹可循。</p></div>
-            <div class="about-feature"><b>加班记录，清清楚楚</b><p>区分工作日、周末与法定节假日，为加班统计和劳动权益保留依据。</p></div>
+            <div class="about-feature"><b>加班记录，清清楚楚</b><p>区分工作日、休息日与法定节假日，为加班统计和劳动权益保留依据。</p></div>
             <div class="about-feature"><b>AI 是助手，不是代笔</b><p>只基于真实日报生成初稿；你可以约束风格、字数与重点，最终由你确认。</p></div>
             <div class="about-feature"><b>开源，意味着信任</b><p>代码公开、数据本地、模型可换。没有账号体系，也不上传你的工作。</p></div>
           </div>

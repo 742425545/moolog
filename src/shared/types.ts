@@ -4,8 +4,11 @@
  *       出参字段名 camelCase，与数据库 snake_case 由 DAO 层映射。
  */
 
-/** 报表类型：新增类型时在此扩展，并同步前端 REPORT_TYPES 配置 */
-export type ReportType = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'halfYearly' | 'yearly'
+/**
+ * 报表类型：新增类型时在此扩展，并同步前端 REPORT_TYPES 配置。
+ * custom = 自定义总结：区间与名称均由用户指定（述职、专项复盘等非固定周期场景）。
+ */
+export type ReportType = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'halfYearly' | 'yearly' | 'custom'
 
 /**
  * 日期类型（仅日报使用）：对齐劳动合同加班倍率口径
@@ -134,11 +137,15 @@ export interface PromptSettings {
   extra: string
 }
 
-/** 统计口径设置（settings 表 key='stats' 的 JSON 值）：时薪与加班倍率 */
+/**
+ * 统计口径设置（settings 表 key='stats' 的 JSON 值）
+ * 时薪由月薪按法定口径换算：月薪 ÷ 21.75 天 ÷ 8 小时
+ * （依据：劳社部发〔2008〕3 号，月计薪天数 21.75）
+ */
 export interface StatsSettings {
-  /** 时薪（元/小时），0 表示未设置（统计面板不显示折算金额） */
-  hourlyRate: number
-  /** 各日期类型的加班倍率（对齐劳动合同口径，可按需调整） */
+  /** 月薪（元），0 表示未设置（统计面板不显示折算金额） */
+  monthlySalary: number
+  /** 各日期类型的加班倍率（对齐劳动合同法第四十四条，可按需调整） */
   multiplier: { workday: number; weekend: number; holiday: number }
 }
 

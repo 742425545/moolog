@@ -8,6 +8,18 @@ import Database from 'better-sqlite3'
 import { migrate } from './db/report'
 import { registerIpc } from './ipc'
 
+// 部分 Windows 环境（无独显 / 远程桌面 / 受限账户）GPU 进程会崩溃导致白屏，
+// 禁用硬件加速改用软件渲染，保证窗口可靠显示（界面无重度动画，性能影响可忽略）。
+app.disableHardwareAcceleration()
+
+// Chromium 默认把缓存写到用户数据目录；若该目录不可写（如受限环境），进程会直接退出。
+// 追加参数把缓存指向临时目录，避免"拒绝访问"导致的启动失败。
+if (process.platform === 'win32') {
+  const cacheDir = path.join(app.getPath('temp'), 'moolog-cache')
+  app.commandLine.appendSwitch('disk-cache-dir', cacheDir)
+  app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+}
+
 /** 创建主窗口：1200×800 起步，最小尺寸保证表格布局不挤坏 */
 function createWindow(): void {
   const win = new BrowserWindow({

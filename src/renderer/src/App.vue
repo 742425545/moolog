@@ -5,7 +5,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Calendar, DataLine, PieChart, Setting, TrendCharts, Document, Sunny } from '@element-plus/icons-vue'
+import { Calendar, DataLine, PieChart, Setting, TrendCharts, Document, Sunny, EditPen } from '@element-plus/icons-vue'
 import CowMark from './components/CowMark.vue'
 import { fmtDate } from './config/reports'
 import type { AppearanceSettings, ReportType } from '@shared/types'
@@ -31,7 +31,8 @@ const menus: Array<{ type: ReportType; label: string; icon: unknown }> = [
   { type: 'monthly', label: '月度总结', icon: Calendar },
   { type: 'quarterly', label: '季度总结', icon: PieChart },
   { type: 'halfYearly', label: '半年总结', icon: Sunny },
-  { type: 'yearly', label: '年度总结', icon: TrendCharts }
+  { type: 'yearly', label: '年度总结', icon: TrendCharts },
+  { type: 'custom', label: '自定义总结', icon: EditPen }
 ]
 
 /** 今日日报：已写则打开编辑，未写则新建 */

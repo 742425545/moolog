@@ -6,12 +6,20 @@ import { BrowserWindow, app, dialog, ipcMain } from 'electron'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseType } from './db/types'
-import { getReport, listReports, saveReport, deleteReport, monthlyOvertimeStats } from './db/report'
+import {
+  getReport,
+  listReports,
+  saveReport,
+  deleteReport,
+  monthlyOvertimeStats,
+  overtimeByMonth,
+  overtimeSummary
+} from './db/report'
 import { getSettings, setSettings } from './db/settings'
 import { cancelGenerate, generateReport, testConnection } from './services/ai'
 import { buildReportDocx } from './services/export-word'
 import { backupDatabase, exportAllMarkdown } from './services/data'
-import { overtimeByMonth, overtimeSummary } from './db/report'
+import { DEFAULT_STATS } from '@shared/overtime'
 import type {
   AiGenerateRequest,
   AiSettings,
@@ -27,7 +35,6 @@ import type {
 const DEFAULT_AI: AiSettings = { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: '', model: 'glm-4-flash' }
 const DEFAULT_APPEARANCE: AppearanceSettings = { theme: 'green', layout: 'sidebar', listStyle: 'table' }
 const DEFAULT_PROMPT: PromptSettings = { extra: '语言简洁务实，多用动词开头；量化成果优先；不夸大、不虚构未做的事。' }
-const DEFAULT_STATS: StatsSettings = { hourlyRate: 0, multiplier: { workday: 1.5, weekend: 2, holiday: 3 } }
 
 /** 注册全部 IPC handler（应用启动时调用一次） */
 export function registerIpc(db: DatabaseType): void {

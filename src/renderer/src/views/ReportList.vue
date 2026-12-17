@@ -37,7 +37,9 @@ const appearance = ref<AppearanceSettings>({ theme: 'green', layout: 'sidebar', 
 /* ---- 筛选状态 ---- */
 const keyword = ref('')
 const dayTypeFilter = ref<DayType | ''>('')
-const dateRange = ref<[string, string] | null>(null)
+/** 筛选日期范围（两个单日期选择器：daterange 双面板的年份视图无法向后翻十年） */
+const fromDate = ref('')
+const toDate = ref('')
 
 /* ---- 统计概览（仅日报） ---- */
 const stats = ref({ count: 0, total: 0, workday: 0, weekendHoliday: 0 })
@@ -50,8 +52,8 @@ async function load(): Promise<void> {
       type: type.value,
       keyword: keyword.value || undefined,
       dayType: isDaily.value ? dayTypeFilter.value || undefined : undefined,
-      fromDate: dateRange.value?.[0],
-      toDate: dateRange.value?.[1],
+      fromDate: fromDate.value || undefined,
+      toDate: toDate.value || undefined,
       page: page.value,
       pageSize: pageSize.value
     }
@@ -79,7 +81,8 @@ function onSearch(): void {
 function onReset(): void {
   keyword.value = ''
   dayTypeFilter.value = ''
-  dateRange.value = null
+  fromDate.value = ''
+  toDate.value = ''
   onSearch()
 }
 function openEdit(r: Report): void {
@@ -113,7 +116,8 @@ watch(type, () => {
   page.value = 1
   keyword.value = ''
   dayTypeFilter.value = ''
-  dateRange.value = null
+  fromDate.value = ''
+  toDate.value = ''
   void load()
   void loadStats()
 })
@@ -142,8 +146,8 @@ onMounted(() => {
     <div v-if="isDaily" class="stats-bar">
       <div class="stat-card"><div class="stat-ico">📄</div><div><div class="stat-val">{{ stats.count }}<small>篇</small></div><div class="stat-label">本月日报</div></div></div>
       <div class="stat-card warn"><div class="stat-ico">⏰</div><div><div class="stat-val">{{ fmtHours(stats.total) }}<small>h</small></div><div class="stat-label">本月加班合计</div></div></div>
-      <div class="stat-card"><div class="stat-ico">📅</div><div><div class="stat-val">{{ fmtHours(stats.workday) }}<small>h</small></div><div class="stat-label">工作日加班（1.5 倍）</div></div></div>
-      <div class="stat-card"><div class="stat-ico">🐂</div><div><div class="stat-val">{{ fmtHours(stats.weekendHoliday) }}<small>h</small></div><div class="stat-label">周末/节假日加班（2-3 倍）</div></div></div>
+      <div class="stat-card"><div class="stat-ico">📅</div><div><div class="stat-val">{{ fmtHours(stats.workday) }}<small>h</small></div><div class="stat-label">工作日加班</div></div></div>
+      <div class="stat-card"><div class="stat-ico">🐂</div><div><div class="stat-val">{{ fmtHours(stats.weekendHoliday) }}<small>h</small></div><div class="stat-label">休息日/节假日加班</div></div></div>
     </div>
 
     <!-- 筛选栏 -->
@@ -160,17 +164,24 @@ onMounted(() => {
         />
         <el-select v-if="isDaily" v-model="dayTypeFilter" placeholder="全部类型" clearable style="width: 128px" @change="onSearch">
           <el-option label="工作日" value="workday" />
-          <el-option label="周末" value="weekend" />
+          <el-option label="休息日" value="weekend" />
           <el-option label="法定节假日" value="holiday" />
         </el-select>
         <el-date-picker
-          v-model="dateRange"
-          type="daterange"
+          v-model="fromDate"
+          type="date"
           value-format="YYYY-MM-DD"
-          range-separator="→"
-          start-placeholder="开始日期"
-          end-placeholder="结束日期"
-          style="width: 260px"
+          placeholder="开始日期"
+          style="width: 148px"
+          @change="onSearch"
+        />
+        <span style="color: var(--text-muted)">→</span>
+        <el-date-picker
+          v-model="toDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="结束日期"
+          style="width: 148px"
           @change="onSearch"
         />
         <el-button type="primary" :icon="Search" @click="onSearch">查询</el-button>

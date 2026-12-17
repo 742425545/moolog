@@ -33,7 +33,8 @@ export const REPORT_TYPES: Record<ReportType, ReportTypeMeta> = {
   monthly: { label: '月度总结', desc: '汇总当月日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   quarterly: { label: '季度总结', desc: '汇总季度日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   halfYearly: { label: '半年总结', desc: '汇总半年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
-  yearly: { label: '年度总结', desc: '汇总全年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' }
+  yearly: { label: '年度总结', desc: '汇总全年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
+  custom: { label: '自定义总结', desc: '任意区间的总结：述职材料、专项复盘、转正总结……区间与名称都由你定', ai: true, hasDayType: false, kicker: 'YOUR OWN · 不设周期' }
 }
 
 /** 工具：日期格式化与解析 */
@@ -43,7 +44,7 @@ export const parseDate = (s: string): Date => new Date(s + 'T00:00:00')
 export const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六']
 
 /**
- * 日期类型智能默认：周一~五 → 工作日；周六/日 → 周末。
+ * 日期类型智能默认：周一~五 → 工作日；周六/日 → 休息日。
  * 法定节假日与调休补班按产品决策由用户手动选择（不内置节假日数据，避免过期错误）。
  */
 export function smartDayType(dateStr: string): DayType {
@@ -85,7 +86,20 @@ export function quickPeriods(type: ReportType): Array<{ label: string; from: str
       { label: '上月', from: fmtDate(lastFirst), to: fmtDate(lastEnd) }
     ]
   }
-  // halfYearly / yearly
+  // halfYearly / yearly / custom
+  if (type === 'custom') {
+    // 自定义总结没有固定周期，给几个常用区间做起点，用户可任意改
+    const monday = new Date(now)
+    monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))
+    const monthFirst = new Date(now.getFullYear(), now.getMonth(), 1)
+    const q = Math.floor(now.getMonth() / 3)
+    const qFirst = new Date(now.getFullYear(), q * 3, 1)
+    return [
+      { label: '本周', from: fmtDate(monday), to: today },
+      { label: '本月', from: fmtDate(monthFirst), to: today },
+      { label: '本季度', from: fmtDate(qFirst), to: today }
+    ]
+  }
   if (type === 'halfYearly') {
     const h = now.getMonth() < 6 ? 0 : 6
     const thisFrom = new Date(now.getFullYear(), h, 1)
