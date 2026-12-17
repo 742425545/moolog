@@ -567,6 +567,103 @@
 
   @media(max-width:1100px){.main{padding:26px}.stats-bar{grid-template-columns:repeat(2,1fr)}.settings-shell{grid-template-columns:160px minmax(0,1fr)}.page-head{align-items:flex-start;flex-direction:column}.head-actions{align-self:flex-end}}
   @media(max-width:780px){.sidebar{width:200px}.main{padding:20px}.filter-bar{align-items:flex-start}.settings-shell{grid-template-columns:1fr}.settings-nav{position:static;flex-direction:row;overflow-x:auto}.about-features{grid-template-columns:1fr}.form-row{flex-wrap:wrap}}
+
+  /* =====================================================================
+   * 细节打磨：滚动、溢出、键盘与紧凑窗口
+   * ===================================================================== */
+  *{scrollbar-width:thin;scrollbar-color:transparent transparent}
+  *:hover{scrollbar-color:var(--border) transparent}
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:transparent;border-radius:8px}
+  :hover::-webkit-scrollbar-thumb{background:var(--border)}
+  ::-webkit-scrollbar-thumb:hover{background:var(--text-muted)}
+  ::-webkit-scrollbar-button{display:none;width:0;height:0}
+  ::-webkit-scrollbar-corner{background:transparent}
+  .menu{scrollbar-gutter:stable;overscroll-behavior:contain;padding-right:9px}
+  .menu:hover{scrollbar-color:var(--sidebar-border) transparent}
+  .menu::-webkit-scrollbar-thumb{background:transparent}
+  .menu:hover::-webkit-scrollbar-thumb{background:var(--sidebar-border)}
+  .main{scrollbar-gutter:stable;overscroll-behavior:contain}
+  .sd-content,.split-list,.dialog-body,.stream-box{scrollbar-gutter:stable;overscroll-behavior:contain}
+  .sidebar-motto{flex-shrink:0}
+  .brand,.sidebar-footer{flex-shrink:0}
+  .menu-item:focus-visible,.settings-tab:focus-visible{outline-color:var(--sidebar-text);outline-offset:-2px}
+  .btn:focus-visible,.x-date-trigger:focus-visible,.x-select-value:focus-visible{outline:0;box-shadow:0 0 0 3px var(--primary-tint-2);border-color:var(--primary)}
+  .x-date-trigger,.x-select-value{width:100%}
+  .x-date-panel.up{top:auto;bottom:calc(100% + 8px)}
+  .x-date-panel.centered{position:fixed;left:50%;right:auto;top:50%;bottom:auto;transform:translate(-50%,-50%);width:min(300px,calc(100vw - 28px));max-height:calc(100vh - 24px);z-index:160}
+  body > .x-date-panel{position:fixed;z-index:160;display:none}
+  body > .x-date-panel.is-open{display:block}
+  body > .x-date-panel.up{bottom:auto}
+  .x-date-panel{max-height:min(370px,calc(100vh - 24px));overflow-y:auto;overscroll-behavior:contain}
+  .x-select-menu{max-height:260px;overflow-y:auto}
+  .dialog-body{overscroll-behavior:contain}
+  .dialog-body .x-date-panel{z-index:120}
+  #mode-table{overflow-x:auto;overflow-y:visible}
+  #mode-table table{min-width:800px;table-layout:fixed}
+  #mode-table thead th{white-space:nowrap}
+  #mode-table th:nth-last-child(2){width:138px}
+  #mode-table th:last-child{width:122px}
+  #mode-table .td-title,#mode-table .td-summary{max-width:none;width:100%}
+  #mode-table .td-date{font-size:12px}
+  .card.table-scroll-note{border:0;box-shadow:none;background:none}
+  .form-row{align-items:flex-start}
+  #e-daily-extra{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(310px,1.35fr) minmax(150px,.65fr);gap:22px}
+  #e-daily-extra .form-item{min-width:0}
+  #e-daily-extra .form-hint{min-height:38px;line-height:1.55}
+  #e-daily-extra .radio-group{flex-wrap:wrap}
+  #e-period-row .x-date{min-width:160px}
+  .ai-form .form-row{display:grid;grid-template-columns:130px minmax(0,1fr);gap:18px}
+  .ai-form .form-row .x-date{min-width:0}
+  .ai-form .form-row .x-date-trigger{min-width:132px}
+  .dialog{max-height:90vh;display:flex;flex-direction:column}
+  .dialog-head,.dialog-foot{flex-shrink:0}
+  .dialog-body{max-height:none;overflow-y:auto}
+  .ai-form .editor{min-height:90px}
+  .filter-bar{position:relative}
+  .filter-bar>.field{min-height:36px}
+  .settings-nav{max-height:calc(100vh - 180px);overflow-y:auto}
+  .settings-content{min-width:0}
+  .settings-section{overflow:visible}
+  .path-box{overflow-wrap:anywhere;word-break:break-all}
+  .number-input input::-webkit-inner-spin-button,.number-input input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+  .number-input input{-moz-appearance:textfield;appearance:textfield}
+  .radio-pill:focus-within{outline:2px solid var(--primary);outline-offset:2px}
+  .tl-card:focus-visible,.split-item:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .empty{max-width:100%;padding:44px 18px}
+
+  @media(max-height:760px) and (min-width:781px){
+    .brand{padding:16px 18px 12px}
+    .brand-logo{width:38px;height:38px;border-radius:12px}
+    .brand-name{font-size:20px}
+    .sidebar-motto{padding:10px 12px;margin:4px 14px}
+    .sidebar-motto span{display:none}
+    .menu-label{padding-top:9px;padding-bottom:5px}
+    .menu-item{padding-top:8px;padding-bottom:8px;margin:2px 0}
+    .sidebar-footer{padding:10px 16px}
+  }
+  @media(max-height:620px) and (min-width:781px){
+    .sidebar-motto{display:none}
+    .brand{padding-top:13px;padding-bottom:10px}
+    .brand-sub{display:none}
+    .menu-label{padding-top:6px}
+  }
+  @media(max-width:1100px){
+    #e-daily-extra{grid-template-columns:1fr 1.4fr}
+    #e-daily-extra .form-item:last-child{grid-column:1/-1}
+  }
+  @media(max-width:780px){
+    #e-daily-extra,.ai-form .form-row{grid-template-columns:1fr}
+    #e-daily-extra .form-item:last-child{grid-column:auto}
+    .head-actions{align-self:stretch;flex-wrap:wrap}
+    .filter-search,.filter-search .input{width:100%}
+    .filter-bar>.field{max-width:100%;flex-wrap:wrap}
+    .x-date-panel{position:fixed;left:50%!important;right:auto!important;top:50%!important;bottom:auto!important;transform:translate(-50%,-50%);width:min(300px,calc(100vw - 28px));z-index:160}
+    .dialog{width:100%}
+    .form-card,.settings-section{padding:20px}
+    .settings-grid{grid-template-columns:1fr}
+  }
 </style>
 </head>
 <body>
@@ -1086,11 +1183,13 @@ function initDatePickers() {
     panel.className = 'x-date-panel';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', '选择日期');
+    // 挂到 body，避免祖先 transform / overflow 对 fixed 定位与裁切的影响
+    panel._dateRoot = root;
+    document.body.appendChild(panel);
     let shown = input.value ? parse(input.value) : new Date();
 
     trigger.innerHTML = icon('i-calendar') + '<span class="date-label date-placeholder">选择日期</span>'
-      + '<span class="date-clear" role="button" aria-label="清除日期">×</span>';
-    root.appendChild(panel);
+      + '<span class="date-clear" role="button" tabindex="-1" aria-label="清除日期">×</span>';
 
     const updateTrigger = () => {
       const label = trigger.querySelector('.date-label');
@@ -1135,7 +1234,27 @@ function initDatePickers() {
         shown = input.value ? parse(input.value) : new Date();
         renderCalendar();
         root.classList.add('open');
-        if (root.getBoundingClientRect().left > window.innerWidth - 330) panel.classList.add('right');
+        panel.classList.add('is-open');
+        panel.classList.remove('right', 'up', 'centered');
+        const rect = trigger.getBoundingClientRect();
+        const panelWidth = Math.min(286, window.innerWidth - 24);
+        const left = Math.max(12, Math.min(rect.left, window.innerWidth - panelWidth - 12));
+        panel.style.left = left + 'px';
+        panel.style.right = 'auto';
+        panel.style.top = (rect.bottom + 8) + 'px';
+        panel.style.bottom = 'auto';
+        // 下方不足优先向上；上下均不足则居中并允许日历内部滚动
+        if (rect.bottom + 366 > window.innerHeight) {
+          if (rect.top > 380) {
+            panel.classList.add('up');
+            panel.style.top = Math.max(12, rect.top - 362) + 'px';
+          } else {
+            panel.classList.add('centered');
+            panel.style.left = '';
+            panel.style.top = '';
+          }
+        }
+        panel.querySelector('.dp-day.selected')?.focus();
       }
     });
 
@@ -1150,6 +1269,24 @@ function initDatePickers() {
         input.dispatchEvent(new Event('change', { bubbles: true }));
         updateTrigger();
         root.classList.remove('open');
+        panel.classList.remove('is-open');
+        trigger.focus();
+      }
+    });
+    // 日历键盘操作：方向键移动日期，Enter 选择，Esc 关闭
+    panel.addEventListener('keydown', e => {
+      const day = e.target.closest('.dp-day');
+      if (!day) return;
+      const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+      if (delta) {
+        e.preventDefault();
+        const next = parse(day.dataset.value);
+        next.setDate(next.getDate() + delta);
+        if (next.getMonth() !== shown.getMonth() || next.getFullYear() !== shown.getFullYear()) {
+          shown = new Date(next.getFullYear(), next.getMonth(), 1);
+          renderCalendar();
+        }
+        panel.querySelector(`[data-value="${fmt(next)}"]`)?.focus();
       }
     });
   });
@@ -1174,14 +1311,27 @@ function initCustomSelects() {
       const current = select.options[select.selectedIndex];
       trigger.innerHTML = `<span>${esc(current?.textContent || '请选择')}</span>${icon('i-chev-r')}`;
       trigger.querySelector('svg').style.transform = 'rotate(90deg)';
-      menu.innerHTML = [...select.options].map(o => `<div class="x-select-option${o.selected ? ' selected' : ''}" data-value="${esc(o.value)}" role="option">${esc(o.textContent)}</div>`).join('');
+      menu.innerHTML = [...select.options].map(o => `<div class="x-select-option${o.selected ? ' selected' : ''}" data-value="${esc(o.value)}" role="option" tabindex="-1">${esc(o.textContent)}</div>`).join('');
     };
     render();
     trigger.addEventListener('click', e => {
       e.stopPropagation();
       const next = !root.classList.contains('open');
       closeAllPopovers();
-      if (next) root.classList.add('open');
+      if (next) {
+        root.classList.add('open');
+        menu.querySelector('.selected')?.focus();
+      }
+    });
+    menu.addEventListener('keydown', e => {
+      const options = [...menu.querySelectorAll('.x-select-option')];
+      const current = options.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = (current + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        options[next]?.focus();
+      }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); document.activeElement?.click(); }
     });
     menu.addEventListener('click', e => {
       e.stopPropagation();
@@ -1190,15 +1340,21 @@ function initCustomSelects() {
       select.dispatchEvent(new Event('change', { bubbles: true }));
       root.classList.remove('open');
       render();
+      trigger.focus();
     });
   });
 }
 
 function closeAllPopovers() {
   $$('.x-date.open,.x-select.open').forEach(x => x.classList.remove('open'));
+  $$('body > .x-date-panel.is-open').forEach(x => x.classList.remove('is-open'));
 }
+// 滚动父容器后，浮层仍应跟随输入框；视口过窄时居中显示
+window.addEventListener('resize', closeAllPopovers);
+$('.main').addEventListener('scroll', closeAllPopovers, { passive: true });
+$('.dialog-body').addEventListener('scroll', closeAllPopovers, { passive: true });
 document.addEventListener('click', e => {
-  if (!e.target.closest('.x-date,.x-select')) closeAllPopovers();
+  if (!e.target.closest('.x-date,.x-select,.x-date-panel')) closeAllPopovers();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllPopovers(); });
 
@@ -1394,7 +1550,7 @@ function renderTimeline(slice) {
           <div class="tl-week">${isDaily ? '周' + WEEK_CN[d.getDay()] : '至 ' + mdot(parse(r.period_end))}</div>
         </div>
         <span class="tl-dot ${isDaily ? r.day_type : ''}"></span>
-        <div class="tl-card" data-open="${r.id}">
+        <div class="tl-card" data-open="${r.id}" tabindex="0" role="button" aria-label="编辑 ${esc(r.title)}">
           <div class="tl-card-head">
             <span class="tl-title">${esc(r.title)}</span>
             ${isDaily ? `<span class="tag ${dt.cls}"><span class="tag-dot"></span>${dt.label}</span>` : ''}
@@ -1425,7 +1581,7 @@ function renderSplit(slice) {
   el.innerHTML = `
     <div class="split-list">
       ${slice.map(r => `
-        <div class="split-item ${r.id === state.selectedId ? 'active' : ''}" data-select="${r.id}">
+        <div class="split-item ${r.id === state.selectedId ? 'active' : ''}" data-select="${r.id}" tabindex="0" role="button">
           <div class="si-title">${esc(r.title)}</div>
           <div class="si-meta">
             <span>${isDaily ? r.period_start.slice(5).replace('-', '/') : mdot(parse(r.period_start)) + ' ~ ' + mdot(parse(r.period_end))}</span>
@@ -1477,6 +1633,11 @@ function renderPagination(total, pages) {
 }
 
 // 列表事件委托：翻页 / 双栏点选 / 操作按钮（先于卡片点击判断）/ 卡片与标题点击
+$('#view-list').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const target = e.target.closest('[data-open],[data-select]');
+  if (target && !e.target.closest('button')) { e.preventDefault(); target.click(); }
+});
 $('#view-list').addEventListener('click', async e => {
   const pg = e.target.closest('.page-btn');
   if (pg && !pg.disabled && pg.dataset.page) { state.page = +pg.dataset.page; renderList(); return; }
