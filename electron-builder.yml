@@ -1,0 +1,20 @@
+# MooLog 打包配置（electron-builder）
+appId: com.moolog.app
+productName: MooLog
+directories:
+  output: release
+files:
+  - out/**
+# 图标等资源随包分发：BrowserWindow.icon 读 process.resourcesPath/resources/icon.png
+extraResources:
+  - from: resources
+    to: resources
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  # 安装包/卸载程序/资源管理器中的 exe 图标
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

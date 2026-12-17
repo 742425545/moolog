@@ -49,7 +49,7 @@ async function goToday(): Promise<void> {
     <!-- 顶部导航（layout=topnav 时显示） -->
     <header class="topnav">
       <div class="brand">
-        <div class="brand-logo"><CowMark detailed /></div>
+        <div class="brand-logo"><CowMark /></div>
         <div><div class="brand-name">MooLog</div><div class="brand-sub">牛马日志</div></div>
       </div>
       <nav class="topnav-nav">
@@ -65,7 +65,7 @@ async function goToday(): Promise<void> {
     <!-- 左侧菜单（默认） -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-logo"><CowMark detailed /></div>
+        <div class="brand-logo"><CowMark /></div>
         <div>
           <div class="brand-name">MooLog</div>
           <div class="brand-sub">牛马日志 · 打工人的日报本</div>

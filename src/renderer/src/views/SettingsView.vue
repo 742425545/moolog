@@ -236,7 +236,7 @@ onMounted(async () => {
         <section v-if="activeTab === 'about'">
           <div class="about-hero">
             <div class="about-brand">
-              <div class="brand-logo"><CowMark detailed /></div>
+              <div class="brand-logo"><CowMark /></div>
               <div>
                 <h3>MooLog</h3>
                 <div class="about-version">v0.1.0 · OPEN SOURCE · 牛马日志</div>

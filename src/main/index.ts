@@ -30,6 +30,8 @@ function createWindow(): void {
     show: false,
     autoHideMenuBar: true,
     title: 'MooLog 牛马日志',
+    // 窗口/任务栏图标：开发期读项目 resources/，打包后由 electron-builder 放至 process.resourcesPath
+    icon: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../..'), 'resources/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: false,

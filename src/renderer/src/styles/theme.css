@@ -122,10 +122,11 @@ body {
   color: var(--sidebar-text); opacity: .025; pointer-events: none;
 }
 .brand { display: flex; align-items: center; gap: 12px; padding: 24px 20px 22px; position: relative; z-index: 1 }
+/* 品牌标：主题渐变底 + 彩色牛头马面（CowMark），随主题联动 */
 .brand-logo {
   width: 44px; height: 44px; border-radius: 14px; flex-shrink: 0;
   background: linear-gradient(135deg, var(--logo-1), var(--logo-2));
-  display: flex; align-items: center; justify-content: center; color: #fff;
+  display: flex; align-items: center; justify-content: center;
   box-shadow: 0 8px 24px color-mix(in srgb, var(--logo-1) 30%, transparent);
 }
 .brand-logo svg { width: 26px; height: 26px }
