@@ -6,6 +6,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Calendar, DataLine, PieChart, Setting, TrendCharts, Document, Sunny } from '@element-plus/icons-vue'
+import CowMark from './components/CowMark.vue'
 import { fmtDate } from './config/reports'
 import type { AppearanceSettings, ReportType } from '@shared/types'
 
@@ -47,14 +48,7 @@ async function goToday(): Promise<void> {
     <!-- 顶部导航（layout=topnav 时显示） -->
     <header class="topnav">
       <div class="brand">
-        <div class="brand-logo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4.5 7.5C3 6 3.2 3.8 4.8 3.4 6.4 3 8 4.8 8.2 7" />
-            <path d="M19.5 7.5c1.5-1.5 1.3-3.7-.3-4.1-1.6-.4-3.2 1.4-3.4 3.6" />
-            <circle cx="12" cy="13" r="7" />
-            <ellipse cx="12" cy="16.2" rx="3.8" ry="2.8" />
-          </svg>
-        </div>
+        <div class="brand-logo"><CowMark detailed /></div>
         <div><div class="brand-name">MooLog</div><div class="brand-sub">牛马日志</div></div>
       </div>
       <nav class="topnav-nav">
@@ -70,18 +64,7 @@ async function goToday(): Promise<void> {
     <!-- 左侧菜单（默认） -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-logo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4.5 7.5C3 6 3.2 3.8 4.8 3.4 6.4 3 8 4.8 8.2 7" />
-            <path d="M19.5 7.5c1.5-1.5 1.3-3.7-.3-4.1-1.6-.4-3.2 1.4-3.4 3.6" />
-            <circle cx="12" cy="13" r="7" />
-            <ellipse cx="12" cy="16.2" rx="3.8" ry="2.8" />
-            <circle cx="10.6" cy="16" r=".4" fill="currentColor" />
-            <circle cx="13.4" cy="16" r=".4" fill="currentColor" />
-            <circle cx="9.3" cy="11.5" r=".5" fill="currentColor" />
-            <circle cx="14.7" cy="11.5" r=".5" fill="currentColor" />
-          </svg>
-        </div>
+        <div class="brand-logo"><CowMark detailed /></div>
         <div>
           <div class="brand-name">MooLog</div>
           <div class="brand-sub">牛马日志 · 打工人的日报本</div>

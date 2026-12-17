@@ -7,7 +7,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, Refresh, MagicStick, Download } from '@element-plus/icons-vue'
-import { REPORT_TYPES, WEEK_CN, parseDate } from '../config/reports'
+import { DAY_TYPE_LABEL, REPORT_TYPES, WEEK_CN, fmtHours, parseDate } from '../config/reports'
 import AiGenerateDialog from '../components/AiGenerateDialog.vue'
 import TimelineList from '../components/TimelineList.vue'
 import SplitList from '../components/SplitList.vue'
@@ -69,12 +69,6 @@ async function loadStats(): Promise<void> {
   const now = new Date()
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   stats.value = await window.moolog.report.overtimeStats(ym)
-}
-
-/** 时长展示：整数去掉小数尾 */
-function fmtHours(n: number): string {
-  const v = Math.round(n * 10) / 10
-  return v % 1 === 0 ? String(v) : v.toFixed(1)
 }
 
 /* ---- 操作 ---- */
@@ -198,7 +192,7 @@ onMounted(() => {
         </el-table-column>
         <el-table-column v-if="isDaily" label="日期类型" width="118">
           <template #default="{ row }">
-            <span class="daytype-tag" :class="`daytype-${row.dayType}`"><span class="dot" />{{ row.dayType === 'workday' ? '工作日' : row.dayType === 'weekend' ? '周末' : '法定节假日' }}</span>
+            <span class="daytype-tag" :class="`daytype-${row.dayType}`"><span class="dot" />{{ DAY_TYPE_LABEL[row.dayType] }}</span>
           </template>
         </el-table-column>
         <el-table-column label="标题" min-width="200" show-overflow-tooltip>

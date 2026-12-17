@@ -2,7 +2,17 @@
  * 前端报表配置：类型元信息、日期类型智能默认、AI 快捷时间段。
  * 新增报表类型（如半年/年度）时在此扩展即可，无需改数据库。
  */
+import { DAY_TYPE_LABEL as SHARED_DAY_TYPE_LABEL } from '@shared/labels'
 import type { DayType, ReportType } from '@shared/types'
+
+/** 日期类型中文名（统一引用 shared 标签，避免多处嵌套三元） */
+export const DAY_TYPE_LABEL: Record<DayType, string> = SHARED_DAY_TYPE_LABEL
+
+/** 时长展示：整数去掉小数尾（如 8 → "8"，6.5 → "6.5"） */
+export function fmtHours(n: number): string {
+  const v = Math.round(n * 10) / 10
+  return v % 1 === 0 ? String(v) : v.toFixed(1)
+}
 
 export interface ReportTypeMeta {
   /** 菜单与标题显示名 */

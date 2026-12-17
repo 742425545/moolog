@@ -4,8 +4,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { dialog, BrowserWindow } from 'electron'
+import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
+import type { DayType, ReportType } from '@shared/types'
 import type { DatabaseType } from '../db/types'
-import type { Report } from '@shared/types'
 
 /** 文件名安全化：去掉 Windows 非法字符 */
 function safeName(name: string): string {
@@ -33,17 +34,6 @@ export async function backupDatabase(db: DatabaseType): Promise<{ ok: boolean; m
   return { ok: true, message: filePath }
 }
 
-const TYPE_LABEL: Record<Report['type'], string> = {
-  daily: '日报',
-  weekly: '周报',
-  monthly: '月度总结',
-  quarterly: '季度总结',
-  halfYearly: '半年总结',
-  yearly: '年度总结'
-}
-
-const DAY_TYPE_LABEL: Record<string, string> = { workday: '工作日', weekend: '周末', holiday: '法定节假日' }
-
 /**
  * 全量导出 Markdown：选择一个目录，按报表类型建子目录，每篇报表一个 .md 文件。
  * 返回导出的文件数量；用户取消返回 -1。
@@ -61,12 +51,12 @@ export async function exportAllMarkdown(db: DatabaseType): Promise<{ ok: boolean
     .all() as Array<Record<string, unknown>>
   let count = 0
   for (const r of rows) {
-    const type = r.type as Report['type']
-    const dir = path.join(root, TYPE_LABEL[type] ?? type)
+    const type = r.type as ReportType
+    const dir = path.join(root, REPORT_TYPE_LABEL[type] ?? type)
     fs.mkdirSync(dir, { recursive: true })
-    const meta: string[] = [`> ${TYPE_LABEL[type]} · ${r.period_start}${r.period_start !== r.period_end ? ` 至 ${r.period_end}` : ''}`]
+    const meta: string[] = [`> ${REPORT_TYPE_LABEL[type]} · ${r.period_start}${r.period_start !== r.period_end ? ` 至 ${r.period_end}` : ''}`]
     if (type === 'daily') {
-      meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as string] ?? r.day_type}`)
+      meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as DayType] ?? r.day_type}`)
       if ((r.work_hours as number) > 0) meta.push(`> 当日工作：${r.work_hours} 小时`)
       if ((r.overtime_hours as number) > 0) meta.push(`> 加班：${r.overtime_hours} 小时`)
     }

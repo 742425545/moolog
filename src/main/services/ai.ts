@@ -4,25 +4,16 @@
  */
 import { listDailyMaterial } from '../db/report'
 import type { DatabaseType } from '../db/types'
-import type { AiGenerateRequest, AiSettings, PromptSettings, Report } from '@shared/types'
+import { REPORT_TYPE_LABEL } from '@shared/labels'
+import type { AiGenerateRequest, AiSettings, PromptSettings } from '@shared/types'
 
 /** 流式回调：kind=chunk 携带增量文本；done/error 结束 */
 export type StreamCallback = (event: { kind: 'chunk' | 'done' | 'error'; text?: string; message?: string }) => void
 
-/** 报表类型中文名（拼入系统提示用） */
-const TYPE_LABEL: Record<Report['type'], string> = {
-  daily: '日报',
-  weekly: '周报',
-  monthly: '月度总结',
-  quarterly: '季度总结',
-  halfYearly: '半年总结',
-  yearly: '年度总结'
-}
-
 /** 构建系统提示：汇报助手角色 + 输出结构 + 用户默认 prompt + 领导要求约束 */
 function buildSystemPrompt(req: AiGenerateRequest, promptSettings: PromptSettings): string {
   const lines = [
-    `你是一名专业的职场汇报助手，任务是基于用户提供的真实日报素材，撰写一份${TYPE_LABEL[req.type]}。`,
+    `你是一名专业的职场汇报助手，任务是基于用户提供的真实日报素材，撰写一份${REPORT_TYPE_LABEL[req.type]}。`,
     '要求：',
     '- 只使用素材中的事实，不得虚构工作内容或数据；',
     '- 语言简洁务实，多用动词开头，量化成果优先；',

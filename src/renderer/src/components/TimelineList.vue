@@ -4,7 +4,7 @@
  * 从 HTML 原型翻译，接正式数据源。
  */
 import { computed } from 'vue'
-import { WEEK_CN, parseDate, REPORT_TYPES } from '../config/reports'
+import { DAY_TYPE_LABEL, WEEK_CN, parseDate, REPORT_TYPES } from '../config/reports'
 import type { Report } from '@shared/types'
 
 const props = defineProps<{ items: Report[]; type: string }>()
@@ -37,7 +37,7 @@ const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report
         <div class="tl-card" tabindex="0" role="button" @click="emit('open', r)" @keydown.enter="emit('open', r)">
           <div class="tl-card-head">
             <span class="tl-title">{{ r.title }}</span>
-            <span v-if="isDaily" class="daytype-tag" :class="`daytype-${r.dayType}`"><span class="dot" />{{ r.dayType === 'workday' ? '工作日' : r.dayType === 'weekend' ? '周末' : '法定节假日' }}</span>
+            <span v-if="isDaily" class="daytype-tag" :class="`daytype-${r.dayType}`"><span class="dot" />{{ DAY_TYPE_LABEL[r.dayType] }}</span>
             <span v-if="isDaily && r.workHours > 0" style="font-size: 11.5px; color: var(--text-muted)">{{ r.workHours }}h</span>
             <span v-if="r.overtimeHours > 0" class="ot-badge">+{{ r.overtimeHours }}h</span>
           </div>

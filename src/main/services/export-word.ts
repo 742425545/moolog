@@ -3,6 +3,8 @@
  * Markdown 做轻量转换：## / ### → 标题，- 开头 → 项目符号，**粗体** → 加粗文本，其余为正文段落。
  */
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx'
+import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
+import type { DayType, ReportType } from '@shared/types'
 
 /** 解析 **粗体** 内联标记为 TextRun 数组 */
 function parseInlineRuns(text: string): TextRun[] {
@@ -34,8 +36,6 @@ function markdownToParagraphs(md: string): Paragraph[] {
   return out
 }
 
-const DAY_TYPE_LABEL: Record<string, string> = { workday: '工作日', weekend: '周末', holiday: '法定节假日' }
-
 /** 生成 .docx 文件 Buffer：标题 + 元信息行 + 正文 */
 export async function buildReportDocx(report: {
   title: string
@@ -47,13 +47,12 @@ export async function buildReportDocx(report: {
   overtimeHours: number
   content: string
 }): Promise<Buffer> {
-  const TYPE_LABEL: Record<string, string> = { daily: '日报', weekly: '周报', monthly: '月度总结', quarterly: '季度总结', halfYearly: '半年总结', yearly: '年度总结' }
   const meta: string[] = [
-    `类型：${TYPE_LABEL[report.type] ?? report.type}`,
+    `类型：${REPORT_TYPE_LABEL[report.type as ReportType] ?? report.type}`,
     `期间：${report.periodStart}${report.periodStart !== report.periodEnd ? ` 至 ${report.periodEnd}` : ''}`
   ]
   if (report.type === 'daily') {
-    meta.push(`日期类型：${DAY_TYPE_LABEL[report.dayType] ?? report.dayType}`)
+    meta.push(`日期类型：${DAY_TYPE_LABEL[report.dayType as DayType] ?? report.dayType}`)
     if (report.workHours > 0) meta.push(`当日工作：${report.workHours} 小时`)
     if (report.overtimeHours > 0) meta.push(`加班：${report.overtimeHours} 小时`)
   }

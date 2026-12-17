@@ -41,6 +41,11 @@ export function migrate(db: DatabaseType): void {
   }
 }
 
+/** 行值 → 数字（老库迁移前的 NULL/缺列视为 0，含义为「未记录」） */
+function toNum(v: unknown): number {
+  return typeof v === 'number' ? v : 0
+}
+
 /** 数据库行 → 实体（snake_case → camelCase） */
 function rowToReport(r: Record<string, unknown>): Report {
   return {
@@ -51,8 +56,8 @@ function rowToReport(r: Record<string, unknown>): Report {
     periodStart: r.period_start as string,
     periodEnd: r.period_end as string,
     dayType: r.day_type as DayType,
-    workHours: (r.work_hours as number | undefined) ?? 0,
-    overtimeHours: r.overtime_hours as number,
+    workHours: toNum(r.work_hours),
+    overtimeHours: toNum(r.overtime_hours),
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string
   }
@@ -132,8 +137,8 @@ export function listDailyMaterial(
   return rows.map((r) => ({
     date: r.date as string,
     dayType: r.day_type as DayType,
-    workHours: (r.work_hours as number | undefined) ?? 0,
-    overtimeHours: r.overtime_hours as number,
+    workHours: toNum(r.work_hours),
+    overtimeHours: toNum(r.overtime_hours),
     content: r.content as string,
     title: r.title as string
   }))

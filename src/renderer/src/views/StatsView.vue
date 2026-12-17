@@ -5,7 +5,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { Setting } from '@element-plus/icons-vue'
-import { statsRanges } from '../config/reports'
+import { fmtHours, statsRanges } from '../config/reports'
 import type { MonthlyOvertime, OvertimeSummary, StatsSettings } from '@shared/types'
 import { useRouter } from 'vue-router'
 
@@ -62,12 +62,6 @@ const pay = computed(() => {
 /* ---- 柱状图（纯 CSS 堆叠） ---- */
 /** 图表最大值（小时），用于换算柱高 */
 const chartMax = computed(() => Math.max(1, ...months.value.map((m) => m.workday + m.weekend + m.holiday)))
-
-/** 单值格式化：整数去尾 */
-function fmtHours(n: number): string {
-  const v = Math.round(n * 10) / 10
-  return v % 1 === 0 ? String(v) : v.toFixed(1)
-}
 
 onMounted(async () => {
   statsSettings.value = await window.moolog.settings.getStats()

@@ -38,11 +38,11 @@ const daytypeTouched = ref(false)
 const workHoursTouched = ref(false)
 const previewMode = ref<'edit' | 'preview'>('edit')
 
-/** 日期类型选项 */
-const DAY_TYPE_OPTIONS: Array<{ value: DayType; label: string }> = [
-  { value: 'workday', label: '工作日' },
-  { value: 'weekend', label: '周末' },
-  { value: 'holiday', label: '法定节假日' }
+/** 日期类型选项（含加班倍率文案） */
+const DAY_TYPE_OPTIONS: Array<{ value: DayType; label: string; rate: string }> = [
+  { value: 'workday', label: '工作日', rate: '加班 1.5x' },
+  { value: 'weekend', label: '周末', rate: '加班 2x' },
+  { value: 'holiday', label: '法定节假日', rate: '加班 3x' }
 ]
 
 /** 日期类型提示文案 */
@@ -51,17 +51,16 @@ const dateHint = computed(() => {
   return '周六 / 周日自动识别为「周末」，法定节假日与调休补班请手动调整'
 })
 
-/** 日期变化 → 智能默认日期类型与工时（用户未手动改过时） */
+/** 日期变化 → 智能默认日期类型（用户未手动改过时）；工时联动由下方 dayType watch 接管 */
 watch(
   () => periodStart.value,
   (ds) => {
     if (!isDaily.value || !ds) return
     if (!daytypeTouched.value) dayType.value = smartDayType(ds)
-    if (!workHoursTouched.value) workHours.value = defaultWorkHours(dayType.value)
   }
 )
 
-/** 日期类型手动切换 → 工时跟随默认（工作日 8，周末/节假日 0），除非用户改过工时 */
+/** 日期类型切换（含智能默认触发）→ 工时跟随默认（工作日 8，周末/节假日 0），除非用户改过工时 */
 watch(
   () => dayType.value,
   (t) => {
@@ -195,7 +194,7 @@ watch(() => route.fullPath, () => void load())
             <el-form-item label="日期类型">
               <el-radio-group v-model="dayType" @change="daytypeTouched = true">
                 <el-radio-button v-for="opt in DAY_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}{{ opt.value === 'workday' ? ' · 加班 1.5x' : opt.value === 'weekend' ? ' · 加班 2x' : ' · 加班 3x' }}
+                  {{ opt.label }} · {{ opt.rate }}
                 </el-radio-button>
               </el-radio-group>
               <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">倍率只作用于加班部分：工作日 8 小时内为正常工时，超出才算加班。</div>

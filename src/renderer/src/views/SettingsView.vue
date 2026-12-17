@@ -5,6 +5,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
+import CowMark from '../components/CowMark.vue'
 import type { AiSettings, AppearanceSettings, PromptSettings, StatsSettings } from '@shared/types'
 
 /* ---- 分类导航 ---- */
@@ -229,14 +230,7 @@ onMounted(async () => {
         <section v-if="activeTab === 'about'">
           <div class="about-hero">
             <div class="about-brand">
-              <div class="brand-logo">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4.5 7.5C3 6 3.2 3.8 4.8 3.4 6.4 3 8 4.8 8.2 7" />
-                  <path d="M19.5 7.5c1.5-1.5 1.3-3.7-.3-4.1-1.6-.4-3.2 1.4-3.4 3.6" />
-                  <circle cx="12" cy="13" r="7" />
-                  <ellipse cx="12" cy="16.2" rx="3.8" ry="2.8" />
-                </svg>
-              </div>
+              <div class="brand-logo"><CowMark detailed /></div>
               <div>
                 <h3>MooLog</h3>
                 <div class="about-version">v0.1.0 · OPEN SOURCE · 牛马日志</div>
