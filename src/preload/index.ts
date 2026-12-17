@@ -8,10 +8,13 @@ import type {
   AiSettings,
   AppearanceSettings,
   AiStreamEvent,
+  MonthlyOvertime,
+  OvertimeSummary,
   PromptSettings,
   Report,
   ReportListQuery,
-  ReportSaveRequest
+  ReportSaveRequest,
+  StatsSettings
 } from '@shared/types'
 
 const api = {
@@ -33,8 +36,21 @@ const api = {
     saveAppearance: (v: AppearanceSettings) => ipcRenderer.invoke('settings:saveAppearance', v) as Promise<void>,
     getPrompt: () => ipcRenderer.invoke('settings:getPrompt') as Promise<PromptSettings>,
     savePrompt: (v: PromptSettings) => ipcRenderer.invoke('settings:savePrompt', v) as Promise<void>,
+    getStats: () => ipcRenderer.invoke('settings:getStats') as Promise<StatsSettings>,
+    saveStats: (v: StatsSettings) => ipcRenderer.invoke('settings:saveStats', v) as Promise<void>,
     testAi: (v: AiSettings) => ipcRenderer.invoke('settings:testAi', v) as Promise<{ ok: boolean; message: string }>,
     dataPath: () => ipcRenderer.invoke('app:dataPath') as Promise<string>
+  },
+  /** 统计面板 */
+  stats: {
+    /** 加班汇总（from/to 可省略表示全部，含边界） */
+    summary: (from?: string, to?: string) => ipcRenderer.invoke('stats:summary', from, to) as Promise<OvertimeSummary>,
+    byMonth: (from?: string, to?: string) => ipcRenderer.invoke('stats:byMonth', from, to) as Promise<MonthlyOvertime[]>
+  },
+  /** 数据与备份 */
+  data: {
+    backup: () => ipcRenderer.invoke('data:backup') as Promise<{ ok: boolean; message: string }>,
+    exportMd: () => ipcRenderer.invoke('data:exportMd') as Promise<{ ok: boolean; message: string }>
   },
   /** AI 生成：返回 requestId，增量文本经 onAiStream 订阅 */
   ai: {

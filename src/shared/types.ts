@@ -4,8 +4,8 @@
  *       出参字段名 camelCase，与数据库 snake_case 由 DAO 层映射。
  */
 
-/** 报表类型：新增「半年 / 年度」等类型时在此扩展，并同步前端 REPORT_TYPES 配置 */
-export type ReportType = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
+/** 报表类型：新增类型时在此扩展，并同步前端 REPORT_TYPES 配置 */
+export type ReportType = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'halfYearly' | 'yearly'
 
 /**
  * 日期类型（仅日报使用）：对齐劳动合同加班倍率口径
@@ -130,5 +130,33 @@ export interface PromptSettings {
   extra: string
 }
 
+/** 统计口径设置（settings 表 key='stats' 的 JSON 值）：时薪与加班倍率 */
+export interface StatsSettings {
+  /** 时薪（元/小时），0 表示未设置（统计面板不显示折算金额） */
+  hourlyRate: number
+  /** 各日期类型的加班倍率（对齐劳动合同口径，可按需调整） */
+  multiplier: { workday: number; weekend: number; holiday: number }
+}
+
+/** 加班汇总（按日期类型分桶，用于统计面板顶部卡片） */
+export interface OvertimeSummary {
+  /** 时间段内日报篇数 */
+  count: number
+  /** 加班总时长（小时） */
+  total: number
+  workday: number
+  weekend: number
+  holiday: number
+}
+
+/** 按月加班明细（用于柱状图与明细表） */
+export interface MonthlyOvertime {
+  /** 月份 YYYY-MM */
+  ym: string
+  workday: number
+  weekend: number
+  holiday: number
+}
+
 /** 设置键的联合类型 */
-export type SettingsKey = 'ai' | 'appearance' | 'prompt'
+export type SettingsKey = 'ai' | 'appearance' | 'prompt' | 'stats'

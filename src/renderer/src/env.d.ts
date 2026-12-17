@@ -8,10 +8,13 @@ import type {
   AiSettings,
   AiStreamEvent,
   AppearanceSettings,
+  MonthlyOvertime,
+  OvertimeSummary,
   PromptSettings,
   Report,
   ReportListQuery,
-  ReportSaveRequest
+  ReportSaveRequest,
+  StatsSettings
 } from '@shared/types'
 
 interface MoologApi {
@@ -29,8 +32,18 @@ interface MoologApi {
     saveAppearance(v: AppearanceSettings): Promise<void>
     getPrompt(): Promise<PromptSettings>
     savePrompt(v: PromptSettings): Promise<void>
+    getStats(): Promise<StatsSettings>
+    saveStats(v: StatsSettings): Promise<void>
     testAi(v: AiSettings): Promise<{ ok: boolean; message: string }>
     dataPath(): Promise<string>
+  }
+  stats: {
+    summary(from?: string, to?: string): Promise<OvertimeSummary>
+    byMonth(from?: string, to?: string): Promise<MonthlyOvertime[]>
+  }
+  data: {
+    backup(): Promise<{ ok: boolean; message: string }>
+    exportMd(): Promise<{ ok: boolean; message: string }>
   }
   ai: {
     generate(req: AiGenerateRequest): Promise<string>

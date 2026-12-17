@@ -46,7 +46,7 @@ export async function buildReportDocx(report: {
   overtimeHours: number
   content: string
 }): Promise<Buffer> {
-  const TYPE_LABEL: Record<string, string> = { daily: '日报', weekly: '周报', monthly: '月度总结', quarterly: '季度总结', yearly: '年度总结' }
+  const TYPE_LABEL: Record<string, string> = { daily: '日报', weekly: '周报', monthly: '月度总结', quarterly: '季度总结', halfYearly: '半年总结', yearly: '年度总结' }
   const meta: string[] = [
     `类型：${TYPE_LABEL[report.type] ?? report.type}`,
     `期间：${report.periodStart}${report.periodStart !== report.periodEnd ? ` 至 ${report.periodEnd}` : ''}`

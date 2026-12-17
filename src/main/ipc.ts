@@ -10,6 +10,8 @@ import { getReport, listReports, saveReport, deleteReport, monthlyOvertimeStats 
 import { getSettings, setSettings } from './db/settings'
 import { cancelGenerate, generateReport, testConnection } from './services/ai'
 import { buildReportDocx } from './services/export-word'
+import { backupDatabase, exportAllMarkdown } from './services/data'
+import { overtimeByMonth, overtimeSummary } from './db/report'
 import type {
   AiGenerateRequest,
   AiSettings,
@@ -17,13 +19,15 @@ import type {
   PromptSettings,
   Report,
   ReportListQuery,
-  ReportSaveRequest
+  ReportSaveRequest,
+  StatsSettings
 } from '@shared/types'
 
 /** 默认设置值（首次使用时） */
 const DEFAULT_AI: AiSettings = { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: '', model: 'glm-4-flash' }
 const DEFAULT_APPEARANCE: AppearanceSettings = { theme: 'green', layout: 'sidebar', listStyle: 'table' }
 const DEFAULT_PROMPT: PromptSettings = { extra: '语言简洁务实，多用动词开头；量化成果优先；不夸大、不虚构未做的事。' }
+const DEFAULT_STATS: StatsSettings = { hourlyRate: 0, multiplier: { workday: 1.5, weekend: 2, holiday: 3 } }
 
 /** 注册全部 IPC handler（应用启动时调用一次） */
 export function registerIpc(db: DatabaseType): void {
@@ -41,6 +45,8 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('settings:saveAppearance', (_e, v: AppearanceSettings) => setSettings(db, 'appearance', v))
   ipcMain.handle('settings:getPrompt', () => getSettings(db, 'prompt', DEFAULT_PROMPT))
   ipcMain.handle('settings:savePrompt', (_e, v: PromptSettings) => setSettings(db, 'prompt', v))
+  ipcMain.handle('settings:getStats', () => getSettings(db, 'stats', DEFAULT_STATS))
+  ipcMain.handle('settings:saveStats', (_e, v: StatsSettings) => setSettings(db, 'stats', v))
   ipcMain.handle('settings:testAi', (_e, v: AiSettings) => testConnection(v))
   // 与数据库实际位置保持一致（app.getPath('userData')）
   ipcMain.handle('app:dataPath', () => app.getPath('userData'))
@@ -58,6 +64,15 @@ export function registerIpc(db: DatabaseType): void {
     return requestId
   })
   ipcMain.handle('ai:cancel', (_e, requestId: string) => cancelGenerate(requestId))
+
+  /* ---- 统计面板 ---- */
+  // from/to 为 YYYY-MM-DD（含边界），可省略表示全部
+  ipcMain.handle('stats:summary', (_e, from?: string, to?: string) => overtimeSummary(db, from, to))
+  ipcMain.handle('stats:byMonth', (_e, from?: string, to?: string) => overtimeByMonth(db, from, to))
+
+  /* ---- 数据与备份 ---- */
+  ipcMain.handle('data:backup', () => backupDatabase(db))
+  ipcMain.handle('data:exportMd', () => exportAllMarkdown(db))
 
   /* ---- Word 导出 ---- */
   ipcMain.handle('export:word', async (event, reportId: number) => {

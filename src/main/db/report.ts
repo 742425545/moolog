@@ -3,7 +3,15 @@
  * 便于单元测试传入内存库；列名 snake_case 与实体 camelCase 在本文件内映射。
  */
 import type { DatabaseType } from './types'
-import type { DayType, PageResult, Report, ReportListQuery, ReportSaveRequest } from '../../shared/types'
+import type {
+  DayType,
+  MonthlyOvertime,
+  OvertimeSummary,
+  PageResult,
+  Report,
+  ReportListQuery,
+  ReportSaveRequest
+} from '../../shared/types'
 
 /** 建表（幂等，可重复执行） */
 export function migrate(db: DatabaseType): void {
@@ -141,4 +149,36 @@ export function monthlyOvertimeStats(
     else weekendHoliday += r.overtime_hours
   }
   return { count: rows.length, total, workday, weekendHoliday }
+}
+
+/**
+ * 加班汇总（统计面板用）：可选时间范围内日报篇数与按日期类型分桶的加班合计。
+ * from/to 均含边界；不传则统计全部。
+ */
+export function overtimeSummary(db: DatabaseType, from?: string, to?: string): OvertimeSummary {
+  const rows = db
+    .prepare(`SELECT day_type, overtime_hours FROM report
+              WHERE type='daily' AND period_start >= COALESCE(@from, '') AND period_start <= COALESCE(@to, '9999-12-31')`)
+    .all({ from, to }) as Array<{ day_type: DayType; overtime_hours: number }>
+  const s: OvertimeSummary = { count: rows.length, total: 0, workday: 0, weekend: 0, holiday: 0 }
+  for (const r of rows) {
+    s.total += r.overtime_hours
+    s[r.day_type] += r.overtime_hours
+  }
+  return s
+}
+
+/** 按月加班明细（统计面板柱状图与明细表用）：月份升序 */
+export function overtimeByMonth(db: DatabaseType, from?: string, to?: string): MonthlyOvertime[] {
+  const rows = db
+    .prepare(`SELECT substr(period_start, 1, 7) AS ym, day_type, SUM(overtime_hours) AS hours FROM report
+              WHERE type='daily' AND period_start >= COALESCE(@from, '') AND period_start <= COALESCE(@to, '9999-12-31')
+              GROUP BY ym, day_type ORDER BY ym ASC`)
+    .all({ from, to }) as Array<{ ym: string; day_type: DayType; hours: number }>
+  const map = new Map<string, MonthlyOvertime>()
+  for (const r of rows) {
+    if (!map.has(r.ym)) map.set(r.ym, { ym: r.ym, workday: 0, weekend: 0, holiday: 0 })
+    map.get(r.ym)![r.day_type] += r.hours
+  }
+  return [...map.values()]
 }

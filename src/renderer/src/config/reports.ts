@@ -22,6 +22,7 @@ export const REPORT_TYPES: Record<ReportType, ReportTypeMeta> = {
   weekly: { label: '周报', desc: '汇总一周日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   monthly: { label: '月度总结', desc: '汇总当月日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   quarterly: { label: '季度总结', desc: '汇总季度日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
+  halfYearly: { label: '半年总结', desc: '汇总半年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   yearly: { label: '年度总结', desc: '汇总全年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' }
 }
 
@@ -74,7 +75,18 @@ export function quickPeriods(type: ReportType): Array<{ label: string; from: str
       { label: '上月', from: fmtDate(lastFirst), to: fmtDate(lastEnd) }
     ]
   }
-  // quarterly / yearly
+  // halfYearly / yearly
+  if (type === 'halfYearly') {
+    const h = now.getMonth() < 6 ? 0 : 6
+    const thisFrom = new Date(now.getFullYear(), h, 1)
+    // 当前在下半年 → 上一段是今年上半年；当前在上半年 → 上一段是去年下半年
+    const prevFrom = h === 6 ? new Date(now.getFullYear(), 0, 1) : new Date(now.getFullYear() - 1, 6, 1)
+    const prevEnd = h === 6 ? new Date(now.getFullYear(), 6, 0) : new Date(now.getFullYear() - 1, 12, 0)
+    return [
+      { label: '本半年', from: fmtDate(thisFrom), to: today },
+      { label: '上一半年', from: fmtDate(prevFrom), to: fmtDate(prevEnd) }
+    ]
+  }
   if (type === 'yearly') {
     return [
       { label: '今年', from: `${now.getFullYear()}-01-01`, to: today },
@@ -88,5 +100,25 @@ export function quickPeriods(type: ReportType): Array<{ label: string; from: str
   return [
     { label: '本季度', from: fmtDate(qFirst), to: today },
     { label: '上季度', from: fmtDate(lastQFirst), to: fmtDate(lastQEnd) }
+  ]
+}
+
+/**
+ * 统计面板时间范围快捷项：本月 / 上月 / 本季度 / 今年 / 全部。
+ */
+export function statsRanges(): Array<{ label: string; from?: string; to?: string }> {
+  const now = new Date()
+  const today = fmtDate(now)
+  const monthFirst = new Date(now.getFullYear(), now.getMonth(), 1)
+  const lastFirst = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  const lastEnd = new Date(now.getFullYear(), now.getMonth(), 0)
+  const q = Math.floor(now.getMonth() / 3)
+  const qFirst = new Date(now.getFullYear(), q * 3, 1)
+  return [
+    { label: '本月', from: fmtDate(monthFirst), to: today },
+    { label: '上月', from: fmtDate(lastFirst), to: fmtDate(lastEnd) },
+    { label: '本季度', from: fmtDate(qFirst), to: today },
+    { label: '今年', from: `${now.getFullYear()}-01-01`, to: today },
+    { label: '全部' }
   ]
 }

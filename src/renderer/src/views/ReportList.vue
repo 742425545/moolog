@@ -9,7 +9,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, Refresh, MagicStick, Download } from '@element-plus/icons-vue'
 import { REPORT_TYPES, WEEK_CN, parseDate } from '../config/reports'
 import AiGenerateDialog from '../components/AiGenerateDialog.vue'
-import type { DayType, Report, ReportType } from '@shared/types'
+import TimelineList from '../components/TimelineList.vue'
+import SplitList from '../components/SplitList.vue'
+import type { AppearanceSettings, DayType, Report, ReportType } from '@shared/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,6 +29,10 @@ const items = ref<Report[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(10)
+/** 双栏模式选中项 */
+const selectedId = ref<number | null>(null)
+/** 外观设置（列表风格 table/timeline/split） */
+const appearance = ref<AppearanceSettings>({ theme: 'green', layout: 'sidebar', listStyle: 'table' })
 
 /* ---- 筛选状态 ---- */
 const keyword = ref('')
@@ -118,6 +124,7 @@ watch(type, () => {
   void loadStats()
 })
 onMounted(() => {
+  void window.moolog.settings.getAppearance().then((a) => (appearance.value = a))
   void load()
   void loadStats()
 })
@@ -177,7 +184,8 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <!-- 表格 -->
+    <!-- 列表内容：按外观「列表风格」渲染（table / timeline / split） -->
+    <template v-if="appearance.listStyle === 'table'">
     <el-card shadow="never" style="border-radius: 14px; overflow: visible">
       <el-table :data="items" v-loading="loading" style="width: 100%">
         <el-table-column label="日期" width="168">
@@ -234,6 +242,25 @@ onMounted(() => {
         />
       </div>
     </el-card>
+    </template>
+
+    <TimelineList
+      v-else-if="appearance.listStyle === 'timeline'"
+      :items="items"
+      :type="type"
+      @open="openEdit"
+      @export="onExport"
+      @delete="onDelete"
+    />
+    <SplitList
+      v-else
+      v-model:selected-id="selectedId"
+      :items="items"
+      :type="type"
+      @open="openEdit"
+      @export="onExport"
+      @delete="onDelete"
+    />
 
     <!-- AI 生成对话框 -->
     <AiGenerateDialog v-if="!isDaily" v-model="aiVisible" :type="type" @adopted="onAdopted" />

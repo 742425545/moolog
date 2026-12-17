@@ -249,6 +249,61 @@ body {
   border-radius: 9px; padding: 9px 12px; font-size: 12.5px; color: var(--text-secondary); word-break: break-all;
 }
 
+/* ---------- 列表风格：时间线 ---------- */
+.mode-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-card); padding: 18px 22px; min-height: 200px }
+.tl-month { display: flex; align-items: center; gap: 10px; margin: 4px 0 16px; color: var(--text-muted); font-size: 12px }
+.tl-month b { color: var(--primary); font-size: 13.5px }
+.tl-month::after { content: ''; flex: 1; height: 1px; background: var(--border-light) }
+.tl-item { position: relative; padding: 0 0 14px 110px }
+.tl-item:last-child::before { display: none }
+.tl-item::before { content: ''; position: absolute; left: 97px; top: 10px; bottom: -4px; width: 2px; background: var(--border-light) }
+.tl-date { position: absolute; left: 0; top: 0; width: 84px; text-align: right }
+.tl-day { font-size: 19px; font-weight: 700; line-height: 1.15 }
+.tl-week { font-size: 11.5px; color: var(--text-muted) }
+.tl-dot { position: absolute; left: 92px; top: 9px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); border: 3px solid var(--primary); z-index: 1 }
+.tl-dot.weekend { border-color: #d97706 }
+.tl-dot.holiday { border-color: #dc2626 }
+.tl-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 13px 16px; cursor: pointer; transition: all .18s; box-shadow: var(--shadow-card) }
+.tl-card:hover { border-color: var(--primary-tint-2); transform: translateY(-1px) }
+.tl-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.tl-title { font-weight: 600; font-size: 14px; flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tl-summary { color: var(--text-muted); font-size: 12.5px; margin: 6px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tl-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--text-muted) }
+
+/* ---------- 列表风格：双栏主从 ---------- */
+.split { display: flex; gap: 14px; align-items: stretch }
+.split-list { width: 320px; flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-card); overflow-y: auto; max-height: calc(100vh - 330px) }
+.split-item { padding: 10px 13px; border-bottom: 1px solid var(--border-light); border-left: 3px solid transparent; cursor: pointer; transition: background .15s }
+.split-item:hover { background: var(--row-hover) }
+.split-item.active { background: var(--primary-tint); border-left-color: var(--primary) }
+.si-title { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.split-item.active .si-title { color: var(--primary) }
+.si-meta { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); margin-top: 3px }
+.si-dot { width: 8px; height: 8px; border-radius: 50%; margin-left: auto; flex-shrink: 0 }
+.si-dot.workday { background: var(--primary) }
+.si-dot.weekend { background: #d97706 }
+.si-dot.holiday { background: #dc2626 }
+.si-ot { color: #b45309; font-weight: 700 }
+.split-detail { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-card); padding: 20px 22px; display: flex; flex-direction: column }
+.sd-title { font-size: 17px; font-weight: 700; margin: 0 0 10px }
+.sd-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-muted); padding-bottom: 12px; border-bottom: 1px solid var(--border-light); margin-bottom: 12px }
+.sd-content { flex: 1; min-height: 180px; max-height: 460px; overflow-y: auto }
+.sd-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-light) }
+
+/* ---------- 布局切换：顶部导航 ---------- */
+body[data-layout='topnav'] .app-shell { flex-direction: column }
+body[data-layout='topnav'] .sidebar { display: none }
+.topnav { display: none; align-items: center; gap: 16px; height: 66px; padding: 0 30px; background: var(--sidebar-bg); border-bottom: 1px solid var(--sidebar-border); flex-shrink: 0; position: relative; z-index: 1 }
+body[data-layout='topnav'] .topnav { display: flex }
+.topnav .brand { padding: 0; gap: 9px }
+.topnav .brand-name { font-size: 20px }
+.topnav .brand-sub { display: none }
+.topnav .sidebar-motto { display: none }
+.topnav-nav { display: flex; gap: 6px; flex: 1; flex-wrap: wrap; align-items: center }
+.topnav-nav .menu-label { display: none }
+.topnav-nav .menu-item { padding: 9px 14px; width: auto; margin: 0 }
+.topnav-nav .menu-item.active::before { display: none }
+
 /* ---------- 关于页品牌横幅 ---------- */
 .about-hero {
   padding: 32px; border-radius: 18px; position: relative; overflow: hidden; margin-bottom: 16px; color: #fff;

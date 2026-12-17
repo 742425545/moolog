@@ -15,6 +15,7 @@ const TYPE_LABEL: Record<Report['type'], string> = {
   weekly: '周报',
   monthly: '月度总结',
   quarterly: '季度总结',
+  halfYearly: '半年总结',
   yearly: '年度总结'
 }
 

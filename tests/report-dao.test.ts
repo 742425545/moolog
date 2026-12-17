@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
-import { deleteReport, getReport, listReports, migrate, monthlyOvertimeStats, saveReport } from '../src/main/db/report'
+import { deleteReport, getReport, listReports, migrate, monthlyOvertimeStats, overtimeByMonth, overtimeSummary, saveReport } from '../src/main/db/report'
 import type { ReportSaveRequest } from '../src/shared/types'
 
 let db: Database.Database
@@ -94,5 +94,26 @@ describe('报表 DAO', () => {
     expect(s.total).toBe(6.5)
     expect(s.workday).toBe(1.5)
     expect(s.weekendHoliday).toBe(5)
+  })
+
+  it('加班汇总：可选范围过滤 + 三桶分计', () => {
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 1.5, periodStart: '2026-11-20', periodEnd: '2026-11-20' }))
+    saveReport(db, daily({ dayType: 'weekend', overtimeHours: 2, periodStart: '2026-12-05', periodEnd: '2026-12-05' }))
+    saveReport(db, daily({ dayType: 'holiday', overtimeHours: 3, periodStart: '2026-12-08', periodEnd: '2026-12-08' }))
+    saveReport(db, daily({ periodStart: '2026-12-10', periodEnd: '2026-12-10' })) // 无加班，计入篇数
+    const all = overtimeSummary(db)
+    expect(all).toEqual({ count: 4, total: 6.5, workday: 1.5, weekend: 2, holiday: 3 })
+    const dec = overtimeSummary(db, '2026-12-01', '2026-12-31')
+    expect(dec.count).toBe(3)
+    expect(dec.total).toBe(5)
+  })
+
+  it('按月加班明细：分组聚合、月份升序', () => {
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 1, periodStart: '2026-12-01', periodEnd: '2026-12-01' }))
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 2, periodStart: '2026-12-15', periodEnd: '2026-12-15' }))
+    saveReport(db, daily({ dayType: 'weekend', overtimeHours: 4, periodStart: '2026-11-07', periodEnd: '2026-11-07' }))
+    const months = overtimeByMonth(db)
+    expect(months.map((m) => m.ym)).toEqual(['2026-11', '2026-12'])
+    expect(months[1]).toEqual({ ym: '2026-12', workday: 3, weekend: 0, holiday: 0 })
   })
 })

@@ -1,0 +1,56 @@
+<script setup lang="ts">
+/**
+ * 时间线列表：按月分组，左侧日期轴（节点色 = 日期类型），右侧内容卡片。
+ * 从 HTML 原型翻译，接正式数据源。
+ */
+import { computed } from 'vue'
+import { WEEK_CN, parseDate, REPORT_TYPES } from '../config/reports'
+import type { Report } from '@shared/types'
+
+const props = defineProps<{ items: Report[]; type: string }>()
+
+/** 按月分组（period_start 前 7 位），保持原有倒序 */
+const groups = computed(() => {
+  const map = new Map<string, Report[]>()
+  for (const r of props.items) {
+    const ym = r.periodStart.slice(0, 7)
+    if (!map.has(ym)) map.set(ym, [])
+    map.get(ym).push(r)
+  }
+  return [...map.entries()]
+})
+
+const isDaily = computed(() => props.type === 'daily')
+const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report): void; (e: 'delete', r: Report): void }>()
+</script>
+
+<template>
+  <div class="mode-card">
+    <template v-for="[ym, list] in groups" :key="ym">
+      <div class="tl-month"><b>{{ +ym.slice(5, 7) }} 月</b><span>{{ ym.slice(0, 4) }}</span></div>
+      <div v-for="r in list" :key="r.id" class="tl-item">
+        <div class="tl-date">
+          <div class="tl-day">{{ +r.periodStart.slice(8, 10) }}</div>
+          <div class="tl-week">{{ isDaily ? '周' + WEEK_CN[parseDate(r.periodStart).getDay()] : '至 ' + r.periodEnd.slice(5).replace('-', '.') }}</div>
+        </div>
+        <span class="tl-dot" :class="isDaily ? r.dayType : ''" />
+        <div class="tl-card" tabindex="0" role="button" @click="emit('open', r)" @keydown.enter="emit('open', r)">
+          <div class="tl-card-head">
+            <span class="tl-title">{{ r.title }}</span>
+            <span v-if="isDaily" class="daytype-tag" :class="`daytype-${r.dayType}`"><span class="dot" />{{ r.dayType === 'workday' ? '工作日' : r.dayType === 'weekend' ? '周末' : '法定节假日' }}</span>
+            <span v-if="r.overtimeHours > 0" class="ot-badge">{{ r.overtimeHours }}h</span>
+          </div>
+          <p class="tl-summary">{{ r.content.replace(/[#\-*\n]/g, ' ').trim().slice(0, 80) }}</p>
+          <div class="tl-meta">
+            <span>更新于 {{ r.updatedAt }}</span>
+            <span class="tl-actions">
+              <el-button link size="small" @click.stop="emit('export', r)">导出</el-button>
+              <el-button link size="small" type="danger" @click.stop="emit('delete', r)">删除</el-button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </template>
+    <el-empty v-if="!items.length" :description="`暂无${REPORT_TYPES[type as keyof typeof REPORT_TYPES]?.label ?? ''}记录`" :image-size="72" />
+  </div>
+</template>
