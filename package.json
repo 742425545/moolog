@@ -1,0 +1,36 @@
+{
+  "name": "moolog",
+  "version": "0.1.0",
+  "description": "MooLog 牛马日志 —— 打工人自己的工作日志：日报/周报/月度/季度总结，AI 辅助生成，导出 Word",
+  "main": "./out/main/index.js",
+  "author": "yangyao",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json",
+    "dist": "electron-vite build && electron-builder --win"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "better-sqlite3": "^13.2.0",
+    "docx": "^9.17.0",
+    "element-plus": "^2.14.9",
+    "marked": "^18.4.2",
+    "vue": "^3.5.47",
+    "vue-router": "^5.7.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "electron": "^45.8.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.2"
+  }
+}

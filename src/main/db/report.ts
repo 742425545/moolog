@@ -1,0 +1,144 @@
+/**
+ * 报表 DAO：所有函数接收 Database 实例（而非单例），
+ * 便于单元测试传入内存库；列名 snake_case 与实体 camelCase 在本文件内映射。
+ */
+import type { DatabaseType } from './types'
+import type { DayType, PageResult, Report, ReportListQuery, ReportSaveRequest } from '../../shared/types'
+
+/** 建表（幂等，可重复执行） */
+export function migrate(db: DatabaseType): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS report (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      type           TEXT    NOT NULL,
+      title          TEXT    NOT NULL,
+      content        TEXT    NOT NULL DEFAULT '',
+      period_start   TEXT    NOT NULL,
+      period_end     TEXT    NOT NULL,
+      day_type       TEXT    NOT NULL DEFAULT 'workday',
+      overtime_hours REAL    NOT NULL DEFAULT 0,
+      created_at     TEXT    NOT NULL,
+      updated_at     TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_report_type_start ON report(type, period_start DESC);
+    CREATE TABLE IF NOT EXISTS settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `)
+}
+
+/** 数据库行 → 实体（snake_case → camelCase） */
+function rowToReport(r: Record<string, unknown>): Report {
+  return {
+    id: r.id as number,
+    type: r.type as Report['type'],
+    title: r.title as string,
+    content: r.content as string,
+    periodStart: r.period_start as string,
+    periodEnd: r.period_end as string,
+    dayType: r.day_type as DayType,
+    overtimeHours: r.overtime_hours as number,
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string
+  }
+}
+
+/** 当前时间字符串 YYYY-MM-DD HH:mm */
+export function nowStr(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/**
+ * 分页查询报表：类型必选；关键词模糊匹配标题与正文；
+ * dayType 仅在日报列表下生效；日期范围按 period_start 过滤（含边界）。
+ */
+export function listReports(db: DatabaseType, q: ReportListQuery): PageResult<Report> {
+  const where: string[] = ['type = @type']
+  if (q.keyword) where.push('(title LIKE @kw OR content LIKE @kw)')
+  if (q.dayType) where.push('day_type = @dayType')
+  if (q.fromDate) where.push('period_start >= @fromDate')
+  if (q.toDate) where.push('period_start <= @toDate')
+  const whereSql = where.join(' AND ')
+  const params = {
+    type: q.type,
+    kw: `%${q.keyword}%`,
+    dayType: q.dayType,
+    fromDate: q.fromDate,
+    toDate: q.toDate
+  }
+  const total = (db.prepare(`SELECT COUNT(*) AS c FROM report WHERE ${whereSql}`).get(params) as { c: number }).c
+  const rows = db
+    .prepare(`SELECT * FROM report WHERE ${whereSql} ORDER BY period_start DESC, id DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit: q.pageSize, offset: (q.page - 1) * q.pageSize })
+  return { total, items: (rows as Record<string, unknown>[]).map(rowToReport) }
+}
+
+/** 按 id 查单条，不存在返回 null */
+export function getReport(db: DatabaseType, id: number): Report | null {
+  const row = db.prepare('SELECT * FROM report WHERE id = ?').get(id) as Record<string, unknown> | undefined
+  return row ? rowToReport(row) : null
+}
+
+/** 保存（含 id 更新，不含 id 新建），返回保存后的完整实体 */
+export function saveReport(db: DatabaseType, req: ReportSaveRequest): Report {
+  const now = nowStr()
+  if (req.id != null) {
+    const r = db
+      .prepare(`UPDATE report SET title=@title, content=@content, period_start=@periodStart, period_end=@periodEnd,
+                day_type=@dayType, overtime_hours=@overtimeHours, updated_at=@now WHERE id=@id`)
+      .run({ ...req, now })
+    if (r.changes === 0) throw new Error(`更新的报表不存在：id=${req.id}`)
+    return getReport(db, req.id)!
+  }
+  const r = db
+    .prepare(`INSERT INTO report (type,title,content,period_start,period_end,day_type,overtime_hours,created_at,updated_at)
+              VALUES (@type,@title,@content,@periodStart,@periodEnd,@dayType,@overtimeHours,@now,@now)`)
+    .run({ ...req, now })
+  return getReport(db, Number(r.lastInsertRowid))!
+}
+
+/** 删除，返回是否删除成功 */
+export function deleteReport(db: DatabaseType, id: number): boolean {
+  return db.prepare('DELETE FROM report WHERE id = ?').run(id).changes > 0
+}
+
+/** AI 生成素材：时间段内（含边界）的日报日期、类型、加班与正文，按日期升序 */
+export function listDailyMaterial(
+  db: DatabaseType,
+  fromDate: string,
+  toDate: string
+): Array<{ date: string; dayType: DayType; overtimeHours: number; content: string; title: string }> {
+  const rows = db
+    .prepare(`SELECT period_start AS date, day_type, overtime_hours, content, title FROM report
+              WHERE type='daily' AND period_start >= ? AND period_start <= ? ORDER BY period_start ASC`)
+    .all(fromDate, toDate) as Record<string, unknown>[]
+  return rows.map((r) => ({
+    date: r.date as string,
+    dayType: r.day_type as DayType,
+    overtimeHours: r.overtime_hours as number,
+    content: r.content as string,
+    title: r.title as string
+  }))
+}
+
+/**
+ * 月度加班统计（统计概览条用）：指定年月内日报篇数与按日期类型的加班合计。
+ */
+export function monthlyOvertimeStats(
+  db: DatabaseType,
+  yearMonth: string // YYYY-MM
+): { count: number; total: number; workday: number; weekendHoliday: number } {
+  const rows = db
+    .prepare(`SELECT day_type, overtime_hours FROM report WHERE type='daily' AND period_start LIKE ?`)
+    .all(`${yearMonth}%`) as Array<{ day_type: DayType; overtime_hours: number }>
+  let total = 0, workday = 0, weekendHoliday = 0
+  for (const r of rows) {
+    total += r.overtime_hours
+    if (r.day_type === 'workday') workday += r.overtime_hours
+    else weekendHoliday += r.overtime_hours
+  }
+  return { count: rows.length, total, workday, weekendHoliday }
+}

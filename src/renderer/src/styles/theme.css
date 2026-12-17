@@ -1,0 +1,279 @@
+/* =====================================================================
+ * MooLog 主题：与 HTML 原型一致的品牌视觉（草原放牛为默认）
+ * 1) 四套主题的 CSS 变量表（body[data-theme] 切换）
+ * 2) Element Plus 变量桥接（EP 组件自动跟随主题）
+ * 3) 品牌布局样式（深林绿侧栏、杂志式页头、统计卡等）
+ * ===================================================================== */
+
+:root {
+  --primary: #2563EB;        --primary-hover: #1D4ED8;
+  --primary-tint: #EFF6FF;   --primary-tint-2: #DBEAFE;
+  --success: #16A34A;        --warning: #B45309;      --danger: #DC2626;
+  --bg: #F5F7FA;             --card: #FFFFFF;
+  --border: #E4E7ED;         --border-light: #EBEEF5;
+  --text: #1F2329;           --text-secondary: #475569; --text-muted: #8A919F;
+  --sidebar-bg: #0E1B33;     --sidebar-text: #C7D3E8;  --sidebar-muted: #7C8BA6; --sidebar-border: #1B2A47;
+  --thead-bg: #FAFBFC;       --row-hover: #F8FAFF;
+  --logo-1: #2563EB;         --logo-2: #60A5FA;
+  --dot-weekend: #D97706;    --dot-holiday: #DC2626;
+  --radius: 10px;
+  --shadow-card: 0 4px 20px rgba(16, 24, 40, .035);
+  --shadow-pop: 0 10px 28px rgba(16, 24, 40, .14), 0 4px 10px rgba(16, 24, 40, .08);
+
+  /* Element Plus 变量桥接 */
+  --el-color-primary: var(--primary);
+  --el-color-primary-light-3: color-mix(in srgb, var(--primary) 70%, #fff);
+  --el-color-primary-light-5: color-mix(in srgb, var(--primary) 50%, #fff);
+  --el-color-primary-light-7: color-mix(in srgb, var(--primary) 30%, #fff);
+  --el-color-primary-light-8: color-mix(in srgb, var(--primary) 20%, #fff);
+  --el-color-primary-light-9: color-mix(in srgb, var(--primary) 10%, #fff);
+  --el-color-primary-dark-2: var(--primary-hover);
+  --el-color-success: var(--success);
+  --el-color-warning: #D97706;
+  --el-color-danger: var(--danger);
+  --el-color-error: var(--danger);
+  --el-color-info: var(--text-muted);
+  --el-bg-color: var(--card);
+  --el-bg-color-page: var(--bg);
+  --el-bg-color-overlay: var(--card);
+  --el-text-color-primary: var(--text);
+  --el-text-color-regular: var(--text-secondary);
+  --el-text-color-secondary: var(--text-muted);
+  --el-text-color-placeholder: var(--text-muted);
+  --el-border-color: var(--border);
+  --el-border-color-light: var(--border-light);
+  --el-border-color-lighter: var(--border-light);
+  --el-fill-color-light: var(--thead-bg);
+  --el-fill-color-blank: var(--card);
+  --el-border-radius-base: 8px;
+  --el-font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+
+/* 深夜码农 */
+body[data-theme='dark'] {
+  --primary: #3D7EFF;        --primary-hover: #5B9BFF;
+  --primary-tint: rgba(61, 126, 255, .14); --primary-tint-2: rgba(61, 126, 255, .32);
+  --bg: #0F172A;             --card: #141D30;
+  --border: #263149;         --border-light: #1E293F;
+  --text: #E8EDF7;           --text-secondary: #A9B6CC; --text-muted: #71809B;
+  --sidebar-bg: #0A1322;     --sidebar-text: #C2CFE4;  --sidebar-muted: #71809B; --sidebar-border: #16233B;
+  --thead-bg: #101A2E;       --row-hover: #18233A;
+  --logo-1: #3D7EFF;         --logo-2: #22D3EE;
+  --dot-weekend: #FBBF24;    --dot-holiday: #F87171;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, .35);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, .5);
+  --el-bg-color: var(--card);
+}
+
+/* 牛皮纸本 */
+body[data-theme='cream'] {
+  --primary: #B45309;        --primary-hover: #92400E;
+  --primary-tint: #F7E8D4;   --primary-tint-2: #EDD3B3;
+  --bg: #F7F1E4;             --card: #FFFDF8;
+  --border: #E8DCC6;         --border-light: #F0E7D4;
+  --text: #3E3222;           --text-secondary: #6D5C42; --text-muted: #A08F72;
+  --sidebar-bg: #3F3120;     --sidebar-text: #EDE0C8;  --sidebar-muted: #B3A184; --sidebar-border: #4C3D2A;
+  --thead-bg: #F6EFDF;       --row-hover: #FBF6EA;
+  --logo-1: #D97706;         --logo-2: #B45309;
+}
+
+/* 草原放牛（默认） */
+body[data-theme='green'] {
+  --primary: #1E7F4F;        --primary-hover: #166A41;
+  --primary-tint: #E2F3E8;   --primary-tint-2: #C5E7D2;
+  --success: #1E7F4F;        --warning: #B45309;      --danger: #B91C1C;
+  --bg: #F0F6EF;             --card: #FFFFFF;
+  --border: #D8E6D6;         --border-light: #E4EFE2;
+  --text: #1E2B21;           --text-secondary: #4C5F4F; --text-muted: #7E937F;
+  --sidebar-bg: #122A1D;     --sidebar-text: #CFE3D4;  --sidebar-muted: #7FA08C; --sidebar-border: #1D3A2A;
+  --thead-bg: #F2F8F1;       --row-hover: #F0F8EF;
+  --logo-1: #16A34A;         --logo-2: #65A30D;
+}
+
+/* ---------- 全局基础 ---------- */
+* { scrollbar-width: thin; scrollbar-color: transparent transparent }
+*:hover { scrollbar-color: var(--border) transparent }
+::-webkit-scrollbar { width: 6px; height: 6px }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 8px }
+:hover::-webkit-scrollbar-thumb { background: var(--border) }
+body {
+  margin: 0;
+  font: 14px/1.6 -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  background-image: radial-gradient(ellipse at 80% 0%, var(--primary-tint) 0, transparent 52%);
+  height: 100vh;
+  overflow: hidden;
+}
+::selection { background: var(--primary-tint-2) }
+
+/* ---------- 应用壳：深林侧栏 + 内容区 ---------- */
+.app-shell { display: flex; height: 100vh }
+.sidebar {
+  width: 236px; flex-shrink: 0; display: flex; flex-direction: column;
+  background: var(--sidebar-bg);
+  background-image: radial-gradient(circle at 0 0, color-mix(in srgb, var(--logo-1) 22%, transparent), transparent 44%);
+  border-right: 1px solid var(--sidebar-border);
+  position: relative; overflow: hidden;
+}
+.sidebar::after {
+  content: 'MOO'; position: absolute; bottom: 40px; left: 16px;
+  font-size: 96px; line-height: 1; font-weight: 900; letter-spacing: -.08em;
+  color: var(--sidebar-text); opacity: .025; pointer-events: none;
+}
+.brand { display: flex; align-items: center; gap: 12px; padding: 24px 20px 22px; position: relative; z-index: 1 }
+.brand-logo {
+  width: 44px; height: 44px; border-radius: 14px; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--logo-1), var(--logo-2));
+  display: flex; align-items: center; justify-content: center; color: #fff;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--logo-1) 30%, transparent);
+}
+.brand-logo svg { width: 26px; height: 26px }
+.brand-name { font-size: 22px; font-weight: 800; letter-spacing: -.035em; color: var(--sidebar-text) }
+.brand-sub { font-size: 10px; color: var(--sidebar-muted); letter-spacing: .04em }
+.sidebar-motto {
+  margin: 12px 18px 4px; padding: 15px 14px; position: relative; z-index: 1;
+  border: 1px solid var(--sidebar-border); border-radius: 12px;
+  background: rgba(255, 255, 255, .035); color: var(--sidebar-text);
+}
+.sidebar-motto strong { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px }
+.sidebar-motto span { font-size: 10.5px; color: var(--sidebar-muted) }
+.side-menu { flex: 1; padding: 4px 14px; overflow-y: auto; position: relative; z-index: 1 }
+.menu-label { padding: 18px 12px 8px; font-size: 10px; letter-spacing: .16em; color: var(--sidebar-muted); font-weight: 700 }
+.menu-item {
+  display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; margin: 3px 0;
+  border: 0; background: none; border-radius: 9px; cursor: pointer; text-align: left;
+  color: var(--sidebar-text); font-size: 13.5px; position: relative; font-family: inherit;
+  transition: background .18s, color .18s;
+}
+.menu-item:hover { background: rgba(255, 255, 255, .07); color: #fff }
+.menu-item.active {
+  background: linear-gradient(100deg, var(--primary), color-mix(in srgb, var(--primary) 75%, #fff));
+  color: #fff; font-weight: 600;
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 25%, transparent);
+}
+.menu-item.active::before {
+  content: ''; position: absolute; left: -14px; top: 11px; bottom: 11px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--logo-2);
+}
+.menu-item svg { width: 18px; height: 18px; color: var(--sidebar-muted) }
+.menu-item:hover svg, .menu-item.active svg { color: #fff }
+.menu-badge {
+  margin-left: auto; font-size: 10.5px; padding: 1px 6px; border-radius: 8px;
+  background: rgba(255, 255, 255, .07); color: var(--sidebar-muted); border: 1px solid rgba(255, 255, 255, .08);
+}
+.sidebar-footer {
+  padding: 16px 20px; border-top: 1px solid var(--sidebar-border);
+  color: var(--sidebar-muted); font-size: 10px; letter-spacing: .06em; position: relative; z-index: 1;
+}
+.main-area { flex: 1; overflow-y: auto; padding: 34px 42px 40px; scrollbar-gutter: stable }
+.view-wrap { max-width: 1440px; margin: 0 auto }
+
+/* ---------- 杂志式页头 ---------- */
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 24px }
+.page-kicker {
+  font-size: 11px; font-weight: 700; letter-spacing: .16em; color: var(--primary);
+  margin-bottom: 8px; display: flex; align-items: center; gap: 7px;
+}
+.page-kicker::before { content: ''; width: 20px; height: 2px; background: var(--primary); border-radius: 2px }
+.page-head h2 { font-size: 30px; line-height: 1.2; font-weight: 800; letter-spacing: -.045em; margin: 0 }
+.page-desc { font-size: 13px; color: var(--text-secondary); margin: 8px 0 0 }
+
+/* ---------- 统计概览条 ---------- */
+.stats-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px }
+.stat-card {
+  display: flex; align-items: center; gap: 14px; padding: 17px 18px; position: relative; overflow: hidden;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-card); transition: transform .18s, box-shadow .18s;
+}
+.stat-card::after {
+  content: ''; position: absolute; right: -16px; top: -24px; width: 76px; height: 76px;
+  border-radius: 50%; background: var(--primary-tint); opacity: .55;
+}
+.stat-card.warn::after { background: var(--warning-tint, #FDF0D9) }
+.stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(16, 24, 40, .07) }
+.stat-ico {
+  width: 42px; height: 42px; border-radius: 12px; background: var(--primary-tint);
+  color: var(--primary); display: flex; align-items: center; justify-content: center;
+  position: relative; z-index: 1; font-size: 20px;
+}
+.stat-card.warn .stat-ico { color: #B45309; background: var(--warning-tint, #FDF0D9) }
+.stat-val { font-size: 24px; font-weight: 750; letter-spacing: -.04em; line-height: 1.1; position: relative; z-index: 1 }
+.stat-card.warn .stat-val { color: #B45309 }
+.stat-val small { font-size: 11.5px; font-weight: 400; color: var(--text-muted); margin-left: 2px }
+.stat-label { font-size: 11px; margin-top: 5px; color: var(--text-muted); position: relative; z-index: 1 }
+
+/* ---------- 日期类型标签与加班徽章 ---------- */
+.daytype-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 3px 9px; border-radius: 7px; font-weight: 500; border: 1px solid transparent }
+.daytype-tag .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+.daytype-workday { background: var(--primary-tint); color: var(--primary); border-color: var(--primary-tint-2) }
+.daytype-weekend { background: #FDF0D9; color: #92400E; border-color: #F8E2B8 }
+.daytype-holiday { background: #F9E7E0; color: #991B1B; border-color: #F2C9BC }
+.ot-badge {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700;
+  color: #B45309; background: #FDF0D9; border: 1px solid #F8E2B8; border-radius: 10px; padding: 1px 8px;
+}
+
+/* ---------- 编辑表单卡片 ---------- */
+.form-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px 30px; box-shadow: 0 8px 30px rgba(16, 24, 40, .045) }
+.md-preview { min-height: 320px; padding: 14px 16px; border: 1px solid var(--border-light); border-radius: 10px; background: var(--thead-bg) }
+.md-preview h2 { margin: 14px 0 8px; font-size: 15.5px }
+.md-preview h3 { margin: 12px 0 6px; font-size: 14px; color: var(--text-secondary) }
+.md-preview ul { padding-left: 20px; margin: 6px 0 }
+.md-preview li { margin: 3px 0 }
+
+/* ---------- AI 流式输出区 ---------- */
+.stream-box {
+  background: #0B1711; color: #D8E8DC; border: 1px solid #213A2A; border-radius: 10px;
+  padding: 16px 18px; min-height: 180px; max-height: 300px; overflow-y: auto;
+  font: 13px/1.75 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+}
+
+/* ---------- 设置中心 ---------- */
+.settings-shell { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 22px; align-items: start }
+.settings-nav { position: sticky; top: 0; padding: 8px; display: flex; flex-direction: column; gap: 4px; background: var(--card); border: 1px solid var(--border); border-radius: 14px }
+.settings-tab {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; border: 0;
+  background: none; border-radius: 9px; color: var(--text-secondary); font-size: 13px; text-align: left;
+  cursor: pointer; font-family: inherit; transition: all .18s;
+}
+.settings-tab svg { width: 16px; height: 16px; color: var(--text-muted) }
+.settings-tab:hover { background: var(--primary-tint); color: var(--primary) }
+.settings-tab.active { background: var(--primary); color: #fff; font-weight: 600 }
+.settings-tab.active svg { color: #fff }
+.settings-section { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 26px 28px; margin-bottom: 16px }
+.settings-section h3 { font-size: 18px; letter-spacing: -.02em; margin: 0 0 7px; display: flex; align-items: center; gap: 8px }
+.settings-section .sec-desc { font-size: 12px; color: var(--text-muted); margin: 0 0 18px; line-height: 1.7 }
+.path-box {
+  display: flex; align-items: center; gap: 8px; background: var(--thead-bg); border: 1px solid var(--border-light);
+  border-radius: 9px; padding: 9px 12px; font-size: 12.5px; color: var(--text-secondary); word-break: break-all;
+}
+
+/* ---------- 关于页品牌横幅 ---------- */
+.about-hero {
+  padding: 32px; border-radius: 18px; position: relative; overflow: hidden; margin-bottom: 16px; color: #fff;
+  background: linear-gradient(135deg, var(--sidebar-bg), color-mix(in srgb, var(--sidebar-bg) 80%, var(--primary)));
+}
+.about-hero::after {
+  content: 'MOO'; position: absolute; right: 12px; bottom: -28px; font-size: 140px;
+  font-weight: 900; letter-spacing: -.09em; opacity: .06;
+}
+.about-brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1 }
+.about-brand .brand-logo { width: 54px; height: 54px; border-radius: 16px }
+.about-brand h3 { font-size: 28px; font-weight: 800; letter-spacing: -.04em; margin: 0 }
+.about-version { font-size: 11px; color: var(--sidebar-text); opacity: .7; margin-top: 2px }
+.about-hero p { font-size: 14px; line-height: 1.9; color: var(--sidebar-text); max-width: 610px; margin: 20px 0 18px; position: relative; z-index: 1 }
+.about-tags { display: flex; flex-wrap: wrap; gap: 8px; position: relative; z-index: 1 }
+.about-tag { font-size: 11px; padding: 5px 10px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06); border-radius: 7px; color: var(--sidebar-text) }
+.about-features { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px }
+.about-feature { padding: 17px; background: var(--card); border: 1px solid var(--border); border-radius: 12px }
+.about-feature b { font-size: 13px; display: block; margin-bottom: 5px }
+.about-feature p { font-size: 12px; color: var(--text-muted); line-height: 1.7; margin: 0 }
+
+@media (max-width: 1100px) {
+  .main-area { padding: 26px }
+  .stats-bar { grid-template-columns: repeat(2, 1fr) }
+  .settings-shell { grid-template-columns: 160px minmax(0, 1fr) }
+  .page-head { align-items: flex-start; flex-direction: column }
+  .about-features { grid-template-columns: 1fr }
+}

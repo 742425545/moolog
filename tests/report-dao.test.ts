@@ -1,0 +1,98 @@
+/**
+ * Report DAO 单元测试：内存库验证 CRUD、分页、筛选与加班统计。
+ * 运行：npm test（vitest 纯 Node 环境，不依赖 Electron）。
+ */
+import { describe, expect, it, beforeEach } from 'vitest'
+import Database from 'better-sqlite3'
+import { deleteReport, getReport, listReports, migrate, monthlyOvertimeStats, saveReport } from '../src/main/db/report'
+import type { ReportSaveRequest } from '../src/shared/types'
+
+let db: Database.Database
+
+/** 构造一条保存入参的快捷函数 */
+function daily(over: Partial<ReportSaveRequest> = {}): ReportSaveRequest {
+  return {
+    type: 'daily',
+    title: '测试日报',
+    content: '## 今日完成\n- 某事项',
+    periodStart: '2026-12-10',
+    periodEnd: '2026-12-10',
+    dayType: 'workday',
+    overtimeHours: 0,
+    ...over
+  }
+}
+
+beforeEach(() => {
+  db = new Database(':memory:')
+  migrate(db)
+})
+
+describe('报表 DAO', () => {
+  it('新建返回完整实体，字段含创建时间', () => {
+    const r = saveReport(db, daily())
+    expect(r.id).toBeGreaterThan(0)
+    expect(r.createdAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+    expect(getReport(db, r.id)?.title).toBe('测试日报')
+  })
+
+  it('更新保留 id 与创建时间', () => {
+    const r = saveReport(db, daily())
+    const updated = saveReport(db, { ...daily({ title: '改后标题' }), id: r.id })
+    expect(updated.id).toBe(r.id)
+    expect(updated.title).toBe('改后标题')
+    expect(updated.createdAt).toBe(r.createdAt)
+  })
+
+  it('删除后查询返回 null', () => {
+    const r = saveReport(db, daily())
+    expect(deleteReport(db, r.id)).toBe(true)
+    expect(getReport(db, r.id)).toBeNull()
+    expect(deleteReport(db, r.id)).toBe(false)
+  })
+
+  it('分页：total 与页内条数正确，按日期倒序', () => {
+    for (let i = 1; i <= 12; i++) {
+      saveReport(db, daily({ periodStart: `2026-12-${String(i).padStart(2, '0')}`, periodEnd: `2026-12-${String(i).padStart(2, '0')}` }))
+    }
+    const page1 = listReports(db, { type: 'daily', page: 1, pageSize: 10 })
+    expect(page1.total).toBe(12)
+    expect(page1.items).toHaveLength(10)
+    expect(page1.items[0].periodStart).toBe('2026-12-12') // 倒序
+    const page2 = listReports(db, { type: 'daily', page: 2, pageSize: 10 })
+    expect(page2.items).toHaveLength(2)
+  })
+
+  it('关键词同时匹配标题与正文', () => {
+    saveReport(db, daily({ title: '订单联调' }))
+    saveReport(db, daily({ title: '别的', content: '包含订单中心的正文' }))
+    expect(listReports(db, { type: 'daily', keyword: '订单', page: 1, pageSize: 10 }).total).toBe(2)
+    expect(listReports(db, { type: 'daily', keyword: '不存在', page: 1, pageSize: 10 }).total).toBe(0)
+  })
+
+  it('日期类型与日期范围筛选', () => {
+    saveReport(db, daily({ dayType: 'weekend', overtimeHours: 2, periodStart: '2026-12-12', periodEnd: '2026-12-12' }))
+    saveReport(db, daily({ dayType: 'workday', periodStart: '2026-12-15', periodEnd: '2026-12-15' }))
+    expect(listReports(db, { type: 'daily', dayType: 'weekend', page: 1, pageSize: 10 }).total).toBe(1)
+    expect(listReports(db, { type: 'daily', fromDate: '2026-12-14', toDate: '2026-12-31', page: 1, pageSize: 10 }).total).toBe(1)
+  })
+
+  it('类型隔离：周报与日报互不干扰', () => {
+    saveReport(db, daily())
+    saveReport(db, daily({ type: 'weekly', periodStart: '2026-12-07', periodEnd: '2026-12-13' }))
+    expect(listReports(db, { type: 'daily', page: 1, pageSize: 10 }).total).toBe(1)
+    expect(listReports(db, { type: 'weekly', page: 1, pageSize: 10 }).total).toBe(1)
+  })
+
+  it('月度加班统计按日期类型分桶', () => {
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 1.5, periodStart: '2026-12-01', periodEnd: '2026-12-01' }))
+    saveReport(db, daily({ dayType: 'weekend', overtimeHours: 2, periodStart: '2026-12-05', periodEnd: '2026-12-05' }))
+    saveReport(db, daily({ dayType: 'holiday', overtimeHours: 3, periodStart: '2026-12-08', periodEnd: '2026-12-08' }))
+    saveReport(db, daily({ periodStart: '2026-11-30', periodEnd: '2026-11-30' })) // 非本月，不计入
+    const s = monthlyOvertimeStats(db, '2026-12')
+    expect(s.count).toBe(3)
+    expect(s.total).toBe(6.5)
+    expect(s.workday).toBe(1.5)
+    expect(s.weekendHoliday).toBe(5)
+  })
+})

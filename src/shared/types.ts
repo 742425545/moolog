@@ -1,0 +1,134 @@
+/**
+ * MooLog 全局类型契约（主进程 / preload / 渲染进程共用）
+ * 约定：所有跨 IPC 的出入参一律使用本文件中的实体对象，
+ *       出参字段名 camelCase，与数据库 snake_case 由 DAO 层映射。
+ */
+
+/** 报表类型：新增「半年 / 年度」等类型时在此扩展，并同步前端 REPORT_TYPES 配置 */
+export type ReportType = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
+
+/**
+ * 日期类型（仅日报使用）：对齐劳动合同加班倍率口径
+ * workday=工作日(1.5 倍) / weekend=周末(2 倍) / holiday=法定节假日(3 倍)
+ */
+export type DayType = 'workday' | 'weekend' | 'holiday'
+
+/** 报表实体（对应 report 表一行） */
+export interface Report {
+  /** 主键，新建时由数据库生成 */
+  id: number
+  /** 报表类型 */
+  type: ReportType
+  /** 标题 */
+  title: string
+  /** 正文（Markdown） */
+  content: string
+  /** 归属起始日 YYYY-MM-DD（daily=当天；weekly=周一；monthly=月初…） */
+  periodStart: string
+  /** 归属结束日 YYYY-MM-DD */
+  periodEnd: string
+  /** 日期类型（仅日报有意义，其余类型恒为 workday） */
+  dayType: DayType
+  /** 当日加班时长（小时，0.5 步进；仅日报有意义） */
+  overtimeHours: number
+  /** 创建时间 YYYY-MM-DD HH:mm */
+  createdAt: string
+  /** 最后更新时间 YYYY-MM-DD HH:mm */
+  updatedAt: string
+}
+
+/** 保存报表入参（含 id 为更新，不含 id 为新建） */
+export interface ReportSaveRequest {
+  /** 更新时必填 */
+  id?: number
+  type: ReportType
+  /** 标题（非空） */
+  title: string
+  /** 正文 Markdown */
+  content: string
+  periodStart: string
+  periodEnd: string
+  /** 仅日报；新建日报由前端按日期智能默认后传入 */
+  dayType: DayType
+  /** 仅日报；不加班传 0 */
+  overtimeHours: number
+}
+
+/** 列表分页查询入参（字段均可选联动，全部条件为 AND） */
+export interface ReportListQuery {
+  /** 报表类型（必填，列表页按类型查询） */
+  type: ReportType
+  /** 标题 / 正文模糊关键词 */
+  keyword?: string
+  /** 日期类型筛选（仅日报列表使用） */
+  dayType?: DayType
+  /** 归属日期范围起点（含），按 periodStart 过滤 */
+  fromDate?: string
+  /** 归属日期范围终点（含） */
+  toDate?: string
+  /** 页码，从 1 起 */
+  page: number
+  /** 每页条数 */
+  pageSize: number
+}
+
+/** 分页返回结构 */
+export interface PageResult<T> {
+  /** 满足条件的总条数 */
+  total: number
+  /** 当前页数据 */
+  items: T[]
+}
+
+/** AI 生成请求入参 */
+export interface AiGenerateRequest {
+  /** 目标报表类型（weekly / monthly / quarterly） */
+  type: ReportType
+  /** 素材日报时间范围起点（含） */
+  fromDate: string
+  /** 素材日报时间范围终点（含） */
+  toDate: string
+  /** 领导要求 / 生成约束（字数限制、结构、风格等，自由文本，拼入系统提示） */
+  requirement: string
+}
+
+/** AI 流式事件（主进程 → 渲染进程，channel: moolog:ai-stream） */
+export interface AiStreamEvent {
+  /** 本次生成请求的关联 id，与 ai.generate 返回值一致 */
+  requestId: string
+  /** chunk=增量文本 / done=完成 / error=失败 */
+  kind: 'chunk' | 'done' | 'error'
+  /** kind=chunk 时的增量文本 */
+  text?: string
+  /** kind=error 时的错误说明 */
+  message?: string
+}
+
+/** AI 接入设置（settings 表 key='ai' 的 JSON 值） */
+export interface AiSettings {
+  /** OpenAI 兼容服务地址，如 https://open.bigmodel.cn/api/paas/v4 */
+  baseUrl: string
+  /** API 密钥（仅存本地） */
+  apiKey: string
+  /** 模型名，如 glm-4-flash / deepseek-chat */
+  model: string
+}
+
+/** 外观设置（settings 表 key='appearance' 的 JSON 值） */
+export interface AppearanceSettings {
+  /** 主题色调 */
+  theme: 'light' | 'dark' | 'cream' | 'green'
+  /** 界面布局（二期开放 topnav） */
+  layout: 'sidebar' | 'topnav'
+  /** 列表风格（二期开放 timeline / split） */
+  listStyle: 'table' | 'timeline' | 'split'
+}
+
+/** 默认附加 Prompt（settings 表 key='prompt' 的 JSON 值） */
+export interface PromptSettings {
+  /** 每次 AI 生成时自动拼接的默认要求 */
+  extra: string
+}
+
+/** 设置键的联合类型 */
+export type SettingsKey = 'ai' | 'appearance' | 'prompt'

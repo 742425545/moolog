@@ -1,0 +1,156 @@
+<script setup lang="ts">
+/**
+ * AI 生成对话框：时间段选择（含快捷周期）+ 领导要求约束 + 流式输出 + 采用草稿。
+ * 流式事件经 window.moolog.ai.onStream 订阅，requestId 关联本次生成。
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { MagicStick, Refresh } from '@element-plus/icons-vue'
+import { REPORT_TYPES, quickPeriods } from '../config/reports'
+import type { ReportType } from '@shared/types'
+
+const props = defineProps<{ modelValue: boolean; type: ReportType }>()
+const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'adopted'): void }>()
+const router = useRouter()
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: (v: boolean) => emit('update:modelValue', v)
+})
+
+/* ---- 表单状态 ---- */
+const fromDate = ref('')
+const toDate = ref('')
+const requirement = ref('')
+/** 素材篇数（时间段变化时实时统计） */
+const materialCount = ref(0)
+
+/** 快捷时间段（随类型变化） */
+const quicks = computed(() => quickPeriods(props.type))
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) {
+      // 默认选中第一个快捷周期
+      const first = quicks.value[0]
+      fromDate.value = first.from
+      toDate.value = first.to
+      streamText.value = ''
+      generating.value = false
+      void updateMaterial()
+    }
+  }
+)
+
+async function updateMaterial(): Promise<void> {
+  const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: toDate.value, page: 1, pageSize: 1 })
+  materialCount.value = page.total
+}
+watch([fromDate, toDate], () => void updateMaterial())
+
+/* ---- 流式生成 ---- */
+const streamText = ref('')
+const generating = ref(false)
+let requestId = ''
+let unsubscribe: (() => void) | null = null
+const streamBox = ref<HTMLElement | null>(null)
+
+async function generate(): Promise<void> {
+  if (!fromDate.value || !toDate.value) return void ElMessage.warning('请选择时间段')
+  if (materialCount.value === 0) return void ElMessage.warning('该时间段没有日报素材，请先补写日报')
+  streamText.value = ''
+  generating.value = true
+  requestId = await window.moolog.ai.generate({
+    type: props.type,
+    fromDate: fromDate.value,
+    toDate: toDate.value,
+    requirement: requirement.value
+  })
+}
+
+/** 订阅流式事件（组件挂载期间常驻，按 requestId 过滤） */
+unsubscribe = window.moolog.ai.onStream((event) => {
+  if (!requestId || event.requestId !== requestId) return
+  if (event.kind === 'chunk' && event.text) {
+    streamText.value += event.text
+    // 输出区自动滚到底部
+    if (streamBox.value) streamBox.value.scrollTop = streamBox.value.scrollHeight
+  } else if (event.kind === 'done') {
+    generating.value = false
+  } else if (event.kind === 'error') {
+    generating.value = false
+    ElMessage.error(event.message ?? '生成失败')
+  }
+})
+onBeforeUnmount(() => unsubscribe?.())
+
+/** 采用草稿 → 跳转编辑页（新建，预填内容） */
+async function adopt(): Promise<void> {
+  const label = REPORT_TYPES[props.type].label
+  const from = fromDate.value.slice(5).replace('-', '.')
+  const to = toDate.value.slice(5).replace('-', '.')
+  emit('update:modelValue', false)
+  await router.push({ name: 'edit', params: { type: props.type, id: 'new' } })
+  // 通过路由 query 传递草稿（编辑页 onMounted 后写入表单）
+  window.dispatchEvent(new CustomEvent('moolog:draft', { detail: { title: `${label}（${from} - ${to}）`, periodStart: fromDate.value, periodEnd: toDate.value, content: streamText.value } }))
+  emit('adopted')
+}
+</script>
+
+<template>
+  <el-dialog v-model="visible" :title="`AI 生成${REPORT_TYPES[type].label}`" width="680px" top="6vh">
+    <div style="display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 18px">
+      <div>
+        <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">报表类型</div>
+        <el-input :model-value="`${REPORT_TYPES[type].label}（自动）`" disabled />
+      </div>
+      <div>
+        <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">时间段 *</div>
+        <el-date-picker
+          v-model="fromDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="开始"
+          style="width: 148px"
+          :clearable="false"
+        />
+        <span style="margin: 0 6px; color: var(--text-muted)">→</span>
+        <el-date-picker v-model="toDate" type="date" value-format="YYYY-MM-DD" placeholder="结束" style="width: 148px" :clearable="false" />
+        <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap">
+          <el-tag v-for="q in quicks" :key="q.label" style="cursor: pointer" @click="((fromDate = q.from), (toDate = q.to))">{{ q.label }}</el-tag>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top: 14px">
+      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">领导要求 / 生成约束（拼入 Prompt）</div>
+      <el-input
+        v-model="requirement"
+        type="textarea"
+        :rows="3"
+        placeholder="例如：控制在 500 字以内；突出量化成果；按「背景-动作-结果」结构；开头不用客套话……"
+      />
+    </div>
+
+    <el-alert :closable="false" style="margin-top: 14px" :type="materialCount > 0 ? 'info' : 'warning'">
+      <template #title>
+        {{ materialCount > 0 ? `已找到 ${materialCount} 篇日报素材（${fromDate} ~ ${toDate}），生成时全部作为上下文` : '该时间段内没有日报素材，请先补写日报或调整时间段' }}
+      </template>
+    </el-alert>
+
+    <template v-if="streamText || generating">
+      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 16px 0 8px">生成结果（流式输出，可编辑后再采用）</div>
+      <div ref="streamBox" class="stream-box">{{ streamText }}<span v-if="generating" style="color: #60a5fa">▍</span></div>
+    </template>
+
+    <template #footer>
+      <el-button @click="visible = false">关闭</el-button>
+      <el-button v-if="streamText && !generating" :icon="Refresh" @click="generate">重新生成</el-button>
+      <el-button v-if="streamText && !generating" type="primary" plain @click="adopt">采用并编辑</el-button>
+      <el-button type="primary" :icon="MagicStick" :loading="generating" @click="generate">
+        {{ generating ? '生成中…' : '开始生成' }}
+      </el-button>
+    </template>
+  </el-dialog>
+</template>
