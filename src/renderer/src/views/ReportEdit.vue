@@ -9,7 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { marked } from 'marked'
-import { REPORT_TYPES, fmtDate, isWeekend, smartDayType } from '../config/reports'
+import { REPORT_TYPES, fmtDate, smartDayType } from '../config/reports'
 import type { DayType, Report, ReportType } from '@shared/types'
 
 const route = useRoute()

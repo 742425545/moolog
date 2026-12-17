@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Calendar, DataLine, PieChart, Setting, TrendCharts, Document } from '@element-plus/icons-vue'
+import { fmtDate } from './config/reports'
 import type { ReportType } from '@shared/types'
 
 const route = useRoute()
@@ -25,9 +26,7 @@ const menus: Array<{ type: ReportType; label: string; icon: unknown }> = [
 
 /** 今日日报：已写则打开编辑，未写则新建 */
 async function goToday(): Promise<void> {
-  const today = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const todayStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
+  const todayStr = fmtDate(new Date())
   const page = await window.moolog.report.list({ type: 'daily', fromDate: todayStr, toDate: todayStr, page: 1, pageSize: 1 })
   const id = page.items[0]?.id
   await router.push({ name: 'edit', params: { type: 'daily', id: id ? String(id) : 'new' }, query: id ? {} : { today: '1' } })

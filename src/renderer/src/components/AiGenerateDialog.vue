@@ -43,6 +43,12 @@ watch(
   }
 )
 
+/** 应用快捷时间段 */
+function applyQuick(q: { from: string; to: string }): void {
+  fromDate.value = q.from
+  toDate.value = q.to
+}
+
 async function updateMaterial(): Promise<void> {
   const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: toDate.value, page: 1, pageSize: 1 })
   materialCount.value = page.total
@@ -118,7 +124,7 @@ async function adopt(): Promise<void> {
         <span style="margin: 0 6px; color: var(--text-muted)">→</span>
         <el-date-picker v-model="toDate" type="date" value-format="YYYY-MM-DD" placeholder="结束" style="width: 148px" :clearable="false" />
         <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap">
-          <el-tag v-for="q in quicks" :key="q.label" style="cursor: pointer" @click="((fromDate = q.from), (toDate = q.to))">{{ q.label }}</el-tag>
+          <el-tag v-for="q in quicks" :key="q.label" style="cursor: pointer" @click="applyQuick(q)">{{ q.label }}</el-tag>
         </div>
       </div>
     </div>

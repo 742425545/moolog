@@ -2,9 +2,8 @@
  * IPC 注册：渲染进程经 preload 桥接调用，全部走 invoke/handle 模式；
  * AI 流式事件例外，经 moolog:ai-stream 频道推送。
  */
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, app, dialog, ipcMain } from 'electron'
 import fs from 'node:fs'
-import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseType } from './db/types'
 import { getReport, listReports, saveReport, deleteReport, monthlyOvertimeStats } from './db/report'
@@ -43,7 +42,8 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('settings:getPrompt', () => getSettings(db, 'prompt', DEFAULT_PROMPT))
   ipcMain.handle('settings:savePrompt', (_e, v: PromptSettings) => setSettings(db, 'prompt', v))
   ipcMain.handle('settings:testAi', (_e, v: AiSettings) => testConnection(v))
-  ipcMain.handle('app:dataPath', () => path.join(process.env.APPDATA ?? '', 'moolog'))
+  // 与数据库实际位置保持一致（app.getPath('userData')）
+  ipcMain.handle('app:dataPath', () => app.getPath('userData'))
 
   /* ---- AI 流式生成 ---- */
   ipcMain.handle('ai:generate', (event, req: AiGenerateRequest) => {

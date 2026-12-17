@@ -212,7 +212,7 @@ onMounted(() => {
         <el-table-column label="更新时间" width="140" prop="updatedAt" />
         <el-table-column label="操作" width="128" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" :icon="undefined" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link :icon="Download" @click="onExport(row)">导出</el-button>
             <el-button link type="danger" @click="onDelete(row)">删除</el-button>
           </template>

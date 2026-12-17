@@ -3,6 +3,7 @@
  * 手写 SSE 解析，增量文本经回调推送（由 IPC 层转发到渲染进程）。
  */
 import { listDailyMaterial } from '../db/report'
+import type { DatabaseType } from '../db/types'
 import type { AiGenerateRequest, AiSettings, PromptSettings, Report } from '@shared/types'
 
 /** 流式回调：kind=chunk 携带增量文本；done/error 结束 */
@@ -33,8 +34,8 @@ function buildSystemPrompt(req: AiGenerateRequest, promptSettings: PromptSetting
 }
 
 /** 构建用户消息：时间段 + 每篇日报素材 */
-function buildUserPrompt(db: unknown, req: AiGenerateRequest): { text: string; materialCount: number } {
-  const material = listDailyMaterial(db as never, req.fromDate, req.toDate)
+function buildUserPrompt(db: DatabaseType, req: AiGenerateRequest): { text: string; materialCount: number } {
+  const material = listDailyMaterial(db, req.fromDate, req.toDate)
   const body = material
     .map((m) => `【${m.date}】${m.title}\n${m.content}`)
     .join('\n\n')
@@ -50,7 +51,7 @@ const activeControllers = new Map<string, AbortController>()
  * 返回 requestId 供渲染进程关联流式事件与取消。
  */
 export async function generateReport(
-  db: unknown,
+  db: DatabaseType,
   req: AiGenerateRequest,
   ai: AiSettings,
   promptSettings: PromptSettings,
