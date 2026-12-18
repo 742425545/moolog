@@ -7,7 +7,8 @@ import { ElMessage } from 'element-plus'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
 import CowMark from '../components/CowMark.vue'
 import { DEFAULT_STATS, monthlyToHourly } from '@shared/overtime'
-import type { AiSettings, AppearanceSettings, PromptSettings, StatsSettings } from '@shared/types'
+import { toPlain } from '../utils/plain'
+import type { AiProtocol, AiSettings, AppearanceSettings, PromptSettings, StatsSettings } from '@shared/types'
 
 /* ---- 分类导航 ---- */
 const activeTab = ref<'appearance' | 'ai' | 'stats' | 'data' | 'about'>('appearance')
@@ -41,27 +42,45 @@ async function saveAppearance(patch: Partial<AppearanceSettings>): Promise<void>
   appearance.value = { ...appearance.value, ...patch }
   document.body.dataset.theme = appearance.value.theme
   document.body.dataset.layout = appearance.value.layout
-  await window.moolog.settings.saveAppearance(appearance.value)
+  await window.moolog.settings.saveAppearance(toPlain(appearance.value))
   ElMessage.success('外观已保存')
 }
 
 /* ---- AI ---- */
-const ai = ref<AiSettings>({ baseUrl: '', apiKey: '', model: '' })
+const ai = ref<AiSettings>({ protocol: 'openai', baseUrl: '', apiKey: '', model: '' })
 const prompt = ref<PromptSettings>({ extra: '' })
 const testing = ref(false)
+
+/** 各协议的推荐配置：切换协议时预填（仅覆盖仍为空或属于其他协议预填值的字段） */
+const PROTOCOL_PRESETS: Record<AiProtocol, { baseUrl: string; model: string }> = {
+  openai: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+  anthropic: { baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.0-flash' }
+}
+
+/** 切协议：若当前值是空或其他协议的预填值，则替换为新协议推荐值（用户手填的内容不动） */
+function onProtocolChange(next: AiProtocol): void {
+  const presets = Object.values(PROTOCOL_PRESETS)
+  const isPresetOrEmpty = (v: string) => !v || presets.some((p) => p.baseUrl === v || p.model === v)
+  if (isPresetOrEmpty(ai.value.baseUrl)) ai.value.baseUrl = PROTOCOL_PRESETS[next].baseUrl
+  if (isPresetOrEmpty(ai.value.model)) ai.value.model = PROTOCOL_PRESETS[next].model
+}
 
 async function testAi(): Promise<void> {
   testing.value = true
   try {
-    const result = await window.moolog.settings.testAi(ai.value)
+    const result = await window.moolog.settings.testAi(toPlain(ai.value))
     result.ok ? ElMessage.success(result.message) : ElMessage.error(result.message)
+  } catch (err) {
+    // invoke 层异常也要给反馈，不能静默
+    ElMessage.error(`测试连接异常：${(err as Error).message}`)
   } finally {
     testing.value = false
   }
 }
 async function saveAi(): Promise<void> {
-  await window.moolog.settings.saveAi(ai.value)
-  await window.moolog.settings.savePrompt(prompt.value)
+  await window.moolog.settings.saveAi(toPlain(ai.value))
+  await window.moolog.settings.savePrompt(toPlain(prompt.value))
   ElMessage.success('设置已保存')
 }
 
@@ -69,7 +88,7 @@ async function saveAi(): Promise<void> {
 const statsCfg = ref<StatsSettings>({ ...DEFAULT_STATS, multiplier: { ...DEFAULT_STATS.multiplier } })
 
 async function saveStatsCfg(): Promise<void> {
-  await window.moolog.settings.saveStats(statsCfg.value)
+  await window.moolog.settings.saveStats(toPlain(statsCfg.value))
   ElMessage.success('统计口径已保存')
 }
 
@@ -165,22 +184,32 @@ onMounted(async () => {
         <!-- AI 助手 -->
         <section v-if="activeTab === 'ai'" class="settings-section">
           <h3>AI 助手</h3>
-          <p class="sec-desc">OpenAI 兼容协议，自由接入 GLM / DeepSeek / Qwen / Kimi。密钥仅存本机。</p>
+          <p class="sec-desc">
+            三种协议可选：OpenAI 兼容（GLM / DeepSeek / Kimi / Qwen / Ollama…）、Claude、Gemini。密钥仅存本机。
+            模型名填所填服务端点支持的模型——如智谱的 Anthropic 入口（/api/anthropic）填 glm-4.6，Anthropic 官方填 claude-sonnet-4-5。
+          </p>
           <el-form label-position="top" style="max-width: 640px">
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px">
+              <el-form-item label="接口协议">
+                <el-select v-model="ai.protocol" @change="onProtocolChange">
+                  <el-option label="OpenAI 兼容（多数服务）" value="openai" />
+                  <el-option label="Claude（Anthropic 官方）" value="anthropic" />
+                  <el-option label="Gemini（Google 官方）" value="gemini" />
+                </el-select>
+              </el-form-item>
               <el-form-item label="Base URL">
-                <el-input v-model="ai.baseUrl" placeholder="https://open.bigmodel.cn/api/paas/v4" />
+                <el-input v-model="ai.baseUrl" :placeholder="PROTOCOL_PRESETS[ai.protocol].baseUrl" />
               </el-form-item>
               <el-form-item label="API Key">
                 <el-input v-model="ai.apiKey" type="password" show-password placeholder="sk-..." />
               </el-form-item>
               <el-form-item label="模型名称">
-                <el-input v-model="ai.model" placeholder="glm-4-flash / deepseek-chat / qwen-plus" />
-              </el-form-item>
-              <el-form-item label="连接测试">
-                <el-button :loading="testing" style="width: 100%" @click="testAi">测试连接</el-button>
+                <el-input v-model="ai.model" :placeholder="PROTOCOL_PRESETS[ai.protocol].model" />
               </el-form-item>
             </div>
+            <el-form-item label="连接测试">
+              <el-button :loading="testing" @click="testAi">测试连接</el-button>
+            </el-form-item>
             <el-form-item label="默认附加 Prompt（每次生成时自动拼接）">
               <el-input v-model="prompt.extra" type="textarea" :rows="3" />
             </el-form-item>

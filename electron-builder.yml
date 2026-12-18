@@ -3,6 +3,9 @@ appId: com.moolog.app
 productName: MooLog
 directories:
   output: release
+# better-sqlite3@13 的 prebuilds 为 N-API（ABI 稳定，Electron 直接可用），无需 node-gyp 重编；
+# 跳过 rebuild 也避免打包机必须装 Visual Studio Build Tools
+npmRebuild: false
 files:
   - out/**
 # 图标等资源随包分发：BrowserWindow.icon 读 process.resourcesPath/resources/icon.png

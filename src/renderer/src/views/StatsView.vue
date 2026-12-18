@@ -10,6 +10,7 @@ import { Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { fmtHours, statsRanges } from '../config/reports'
 import { DEFAULT_STATS, monthlyToHourly } from '@shared/overtime'
+import { toPlain } from '../utils/plain'
 import type { MonthlyOvertime, OvertimeSummary, StatsSettings } from '@shared/types'
 
 const router = useRouter()
@@ -71,7 +72,7 @@ const totalPay = computed(() => payBreakdown.value.reduce((s, r) => s + r.pay, 0
 
 /** 月薪直接保存（失焦即存） */
 async function saveSalary(): Promise<void> {
-  await window.moolog.settings.saveStats(statsSettings.value)
+  await window.moolog.settings.saveStats(toPlain(statsSettings.value))
   ElMessage.success('月薪已保存')
 }
 

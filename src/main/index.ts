@@ -28,7 +28,6 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    autoHideMenuBar: true,
     title: 'MooLog 牛马日志',
     // 窗口/任务栏图标：开发期读项目 resources/，打包后由 electron-builder 放至 process.resourcesPath
     icon: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../..'), 'resources/icon.png'),
@@ -38,6 +37,8 @@ function createWindow(): void {
       contextIsolation: true
     }
   })
+  // 去掉 Electron 默认的 File/Edit/View 菜单栏（桌面工具用不到，按 Alt 也不弹出）
+  win.setMenu(null)
   win.on('ready-to-show', () => win.show())
   // 外部链接交给系统浏览器，不在应用内打开
   win.webContents.setWindowOpenHandler(({ url }) => {

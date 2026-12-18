@@ -1,62 +1,70 @@
 <!--
-  品牌标识：牛头马面（左牛右马），与 build/icon.svg 同一图形。
-  侧栏、顶部导航与关于页共用，尺寸由父级样式控制；彩色渐变自包含，不随主题变色。
+  品牌标识：草原奶牛（与 build/icon.svg 同一图形），侧栏、顶部导航与关于页共用。
+  只保留奶牛主体，放在 .brand-logo 的主题渐变底上，尺寸由父级样式控制。
 -->
 <template>
-  <svg viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <svg viewBox="70 190 830 700" fill="none" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <linearGradient id="cm-cow" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="#FFFFFF" />
         <stop offset="1" stop-color="#E6F0E6" />
       </linearGradient>
-      <linearGradient id="cm-horse" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#E09445" />
-        <stop offset="1" stop-color="#B4652A" />
-      </linearGradient>
       <linearGradient id="cm-horn" x1="0" y1="1" x2="0" y2="0">
         <stop offset="0" stop-color="#FFE9AE" />
         <stop offset="1" stop-color="#F2B455" />
       </linearGradient>
-      <clipPath id="cm-left"><rect x="0" y="0" width="512" height="1024" /></clipPath>
-      <clipPath id="cm-right"><rect x="512" y="0" width="512" height="1024" /></clipPath>
-      <!-- 共用脸型轮廓：左半填牛色、右半填马色 -->
-      <path id="cm-head" d="M512 296C640 296 728 360 728 470C728 560 700 640 660 720C640 770 580 790 512 790C444 790 384 770 364 720C324 640 296 560 296 470C296 360 384 296 512 296Z" />
+      <clipPath id="cm-body-clip"><rect x="350" y="390" width="420" height="300" rx="150" /></clipPath>
+      <clipPath id="cm-head-clip"><circle cx="322" cy="456" r="150" /></clipPath>
     </defs>
 
-    <g transform="translate(0,26)">
-      <!-- 左：牛耳 + 牛角 -->
-      <path d="M318 430C250 400 178 420 150 486C200 520 268 512 322 486Z" fill="#FFFFFF" />
-      <path d="M300 450C254 434 208 448 188 482C222 496 264 492 302 476Z" fill="#FFB4C4" />
-      <path d="M370 424C262 400 196 310 196 190C214 252 318 300 444 322Z" fill="url(#cm-horn)" />
-      <!-- 右：马耳 -->
-      <path d="M652 356C640 276 664 200 716 152C748 214 752 290 730 366Z" fill="#C0742F" />
-      <path d="M674 336C668 282 682 226 712 194C728 236 730 288 716 340Z" fill="#7A3F14" />
+    <!-- 地面投影 -->
+    <ellipse cx="512" cy="832" rx="304" ry="40" fill="#0A4A28" opacity=".38" />
 
-      <!-- 左半：牛 -->
-      <g clip-path="url(#cm-left)">
-        <use href="#cm-head" fill="url(#cm-cow)" />
-        <ellipse cx="404" cy="486" rx="78" ry="94" transform="rotate(-18 404 486)" fill="#17251C" />
-        <circle cx="410" cy="494" r="38" fill="#FFFFFF" />
-        <circle cx="410" cy="502" r="20" fill="#17251C" />
-        <rect x="366" y="450" width="88" height="40" fill="#17251C" />
-        <ellipse cx="512" cy="702" rx="178" ry="112" fill="#FFB4C4" />
-        <ellipse cx="452" cy="690" rx="20" ry="28" transform="rotate(18 452 690)" fill="#D95A78" />
-        <path d="M512 786Q486 782 462 752" fill="none" stroke="#D95A78" stroke-width="12" stroke-linecap="round" />
-      </g>
+    <!-- 尾巴 -->
+    <path d="M756 474C826 468 862 530 852 606C846 656 828 692 806 714" fill="none" stroke="#E9F1E9" stroke-width="24" stroke-linecap="round" />
+    <path d="M808 700C808 742 792 782 770 806C750 778 770 736 808 700Z" fill="#1B2B21" />
 
-      <!-- 右半：马 -->
-      <g clip-path="url(#cm-right)">
-        <use href="#cm-head" fill="url(#cm-horse)" />
-        <path d="M512 296C556 296 574 344 570 404C566 500 560 580 556 640L512 640Z" fill="#FFFFFF" />
-        <ellipse cx="512" cy="702" rx="178" ry="112" fill="#7A3F14" />
-        <ellipse cx="572" cy="690" rx="20" ry="28" transform="rotate(-18 572 690)" fill="#3B1D08" />
-        <path d="M512 786Q538 782 562 752" fill="none" stroke="#3B1D08" stroke-width="12" stroke-linecap="round" />
-        <path d="M512 296C516 252 540 216 578 198C566 222 570 242 584 252C608 232 636 226 664 234C634 262 620 290 622 322C592 304 554 296 512 296Z" fill="#6B3410" />
-        <circle cx="634" cy="496" r="32" fill="#2A1608" />
-        <circle cx="626" cy="490" r="9" fill="#FFFFFF" />
-        <rect x="590" y="454" width="90" height="40" fill="#C97D38" />
-        <path d="M596 496H674" stroke="#2A1608" stroke-width="13" stroke-linecap="round" />
-      </g>
+    <!-- 远侧两条腿 -->
+    <rect x="430" y="620" width="68" height="190" rx="34" fill="#DCE8DC" />
+    <rect x="430" y="762" width="68" height="50" rx="25" fill="#2A2018" />
+    <rect x="616" y="620" width="68" height="190" rx="34" fill="#DCE8DC" />
+    <rect x="616" y="762" width="68" height="50" rx="25" fill="#2A2018" />
+
+    <!-- 身体 + 花斑 -->
+    <rect x="350" y="390" width="420" height="300" rx="150" fill="url(#cm-cow)" />
+    <g clip-path="url(#cm-body-clip)" fill="#1B2B21">
+      <ellipse cx="560" cy="462" rx="108" ry="68" transform="rotate(-8 560 462)" />
+      <ellipse cx="718" cy="624" rx="80" ry="60" transform="rotate(18 718 624)" />
+      <ellipse cx="468" cy="660" rx="44" ry="32" />
     </g>
+
+    <!-- 乳房 -->
+    <ellipse cx="592" cy="688" rx="48" ry="32" fill="#FFB8C6" />
+    <ellipse cx="580" cy="714" rx="11" ry="15" fill="#F09BB0" />
+    <ellipse cx="607" cy="714" rx="11" ry="15" fill="#F09BB0" />
+
+    <!-- 近侧两条腿 -->
+    <rect x="504" y="618" width="72" height="194" rx="36" fill="url(#cm-cow)" />
+    <rect x="504" y="764" width="72" height="50" rx="25" fill="#2A2018" />
+    <rect x="686" y="618" width="72" height="194" rx="36" fill="url(#cm-cow)" />
+    <rect x="686" y="764" width="72" height="50" rx="25" fill="#2A2018" />
+
+    <!-- 耳朵 + 牛角（头后） -->
+    <path d="M240 380C186 356 130 376 106 424C152 454 212 446 252 414Z" fill="#F5EFE0" />
+    <path d="M222 394C184 382 148 394 130 422C162 438 200 434 228 418Z" fill="#FFB8C6" />
+    <path d="M260 336C224 300 216 250 240 212C268 248 284 286 296 320Z" fill="url(#cm-horn)" />
+    <path d="M360 316C352 274 370 232 408 208C424 246 420 286 408 318Z" fill="url(#cm-horn)" />
+
+    <!-- 头 + 头斑 + 眼 + 口鼻 -->
+    <circle cx="322" cy="456" r="150" fill="url(#cm-cow)" />
+    <g clip-path="url(#cm-head-clip)">
+      <ellipse cx="404" cy="380" rx="86" ry="74" transform="rotate(-14 404 380)" fill="#1B2B21" />
+    </g>
+    <ellipse cx="292" cy="444" rx="21" ry="25" fill="#17251C" />
+    <circle cx="284" cy="435" r="7" fill="#FFFFFF" />
+    <ellipse cx="180" cy="506" rx="94" ry="68" fill="#FFB8C6" />
+    <ellipse cx="150" cy="496" rx="13" ry="19" transform="rotate(14 150 496)" fill="#D95A78" />
+    <ellipse cx="204" cy="494" rx="13" ry="19" transform="rotate(-14 204 494)" fill="#D95A78" />
+    <path d="M160 540Q182 560 206 538" fill="none" stroke="#D95A78" stroke-width="10" stroke-linecap="round" />
   </svg>
 </template>

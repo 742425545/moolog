@@ -111,13 +111,18 @@ export interface AiStreamEvent {
   message?: string
 }
 
+/** AI 接口协议：openai=OpenAI 兼容（行业事实标准）/ anthropic=Claude 官方 / gemini=Google 官方 */
+export type AiProtocol = 'openai' | 'anthropic' | 'gemini'
+
 /** AI 接入设置（settings 表 key='ai' 的 JSON 值） */
 export interface AiSettings {
-  /** OpenAI 兼容服务地址，如 https://open.bigmodel.cn/api/paas/v4 */
+  /** 接口协议 */
+  protocol: AiProtocol
+  /** 服务地址（OpenAI 兼容填到 /v1 层级，如 https://open.bigmodel.cn/api/paas/v4） */
   baseUrl: string
   /** API 密钥（仅存本地） */
   apiKey: string
-  /** 模型名，如 glm-4-flash / deepseek-chat */
+  /** 模型名，如 glm-4-flash / deepseek-chat / claude-sonnet-4-5 */
   model: string
 }
 

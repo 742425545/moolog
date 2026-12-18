@@ -32,9 +32,19 @@ import type {
 } from '@shared/types'
 
 /** 默认设置值（首次使用时） */
-const DEFAULT_AI: AiSettings = { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: '', model: 'glm-4-flash' }
 const DEFAULT_APPEARANCE: AppearanceSettings = { theme: 'green', layout: 'sidebar', listStyle: 'table' }
 const DEFAULT_PROMPT: PromptSettings = { extra: '语言简洁务实，多用动词开头；量化成果优先；不夸大、不虚构未做的事。' }
+
+/** 读取 AI 设置：旧结构（无 protocol 字段）补默认协议 openai，其余原样返回 */
+function normalizeAi(db: DatabaseType): AiSettings {
+  const raw = getSettings<Partial<AiSettings>>(db, 'ai', {})
+  return {
+    protocol: raw.protocol ?? 'openai',
+    baseUrl: raw.baseUrl ?? '',
+    apiKey: raw.apiKey ?? '',
+    model: raw.model ?? ''
+  }
+}
 
 /** 注册全部 IPC handler（应用启动时调用一次） */
 export function registerIpc(db: DatabaseType): void {
@@ -46,7 +56,7 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('report:overtime-stats', (_e, yearMonth: string) => monthlyOvertimeStats(db, yearMonth))
 
   /* ---- 设置 ---- */
-  ipcMain.handle('settings:getAi', () => getSettings(db, 'ai', DEFAULT_AI))
+  ipcMain.handle('settings:getAi', () => normalizeAi(db))
   ipcMain.handle('settings:saveAi', (_e, v: AiSettings) => setSettings(db, 'ai', v))
   ipcMain.handle('settings:getAppearance', () => getSettings(db, 'appearance', DEFAULT_APPEARANCE))
   ipcMain.handle('settings:saveAppearance', (_e, v: AppearanceSettings) => setSettings(db, 'appearance', v))
@@ -61,7 +71,7 @@ export function registerIpc(db: DatabaseType): void {
   /* ---- AI 流式生成 ---- */
   ipcMain.handle('ai:generate', (event, req: AiGenerateRequest) => {
     const requestId = randomUUID()
-    const ai = getSettings(db, 'ai', DEFAULT_AI)
+    const ai = normalizeAi(db)
     const prompt = getSettings(db, 'prompt', DEFAULT_PROMPT)
     const win = BrowserWindow.fromWebContents(event.sender)
     // 异步执行，增量通过 moolog:ai-stream 推送回发起窗口
