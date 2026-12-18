@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * AI 生成对话框：时间段选择（含快捷周期）+ 领导要求约束 + 流式输出 + 采用草稿。
+ * AI 生成对话框：时间段选择（含快捷周期）+ 补充要求 + 流式输出 + 采用草稿。
  * 流式事件经 window.moolog.ai.onStream 订阅，requestId 关联本次生成。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -29,8 +29,10 @@ const customTitle = ref('')
 const fromDate = ref('')
 const toDate = ref('')
 const requirement = ref('')
-/** 素材篇数（时间段变化时实时统计） */
+/** 素材篇数（时间段变化时实时统计；仅总结类，日报走手动素材框） */
 const materialCount = ref(0)
+/** 日报 AI 帮写：手动粘贴的今日素材（Git 提交 / 会议 / 任务等） */
+const materialBox = ref('')
 
 /** 快捷时间段（随所选类型变化） */
 const quicks = computed(() => quickPeriods(genType.value))
@@ -40,6 +42,7 @@ watch(
     if (open) {
       genType.value = props.type
       customTitle.value = ''
+      materialBox.value = ''
       resetPeriod()
       streamText.value = ''
       generating.value = false
@@ -63,6 +66,7 @@ function applyQuick(q: { from: string; to: string }): void {
 }
 
 async function updateMaterial(): Promise<void> {
+  if (genType.value === 'daily') return // 日报素材来自手动粘贴框，不查库
   const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: toDate.value, page: 1, pageSize: 1 })
   materialCount.value = page.total
 }
@@ -77,7 +81,9 @@ const streamBox = ref<HTMLElement | null>(null)
 
 async function generate(): Promise<void> {
   if (!fromDate.value || !toDate.value) return void ElMessage.warning('请选择时间段')
-  if (materialCount.value === 0) return void ElMessage.warning('该时间段没有日报素材，请先补写日报')
+  // 日报校验手动素材，总结类校验库内日报素材
+  if (genType.value === 'daily' && !materialBox.value.trim()) return void ElMessage.warning('请先粘贴今天的素材（Git 提交、会议记录、任务进展等）')
+  if (genType.value !== 'daily' && materialCount.value === 0) return void ElMessage.warning('该时间段没有日报素材，请先补写日报')
   if (genType.value === 'custom' && !customTitle.value.trim()) return void ElMessage.warning('请填写总结名称')
   streamText.value = ''
   generating.value = true
@@ -85,7 +91,8 @@ async function generate(): Promise<void> {
     type: genType.value,
     fromDate: fromDate.value,
     toDate: toDate.value,
-    requirement: requirement.value
+    requirement: requirement.value,
+    extraMaterial: genType.value === 'daily' ? materialBox.value : undefined
   })
 }
 
@@ -110,10 +117,11 @@ async function adopt(): Promise<void> {
   const label = REPORT_TYPES[genType.value].label
   const from = fromDate.value.slice(5).replace('-', '.')
   const to = toDate.value.slice(5).replace('-', '.')
-  // 自定义总结用用户起的名字，其余类型用「类型（区间）」自动命名
-  const title = genType.value === 'custom'
-    ? customTitle.value.trim()
-    : `${label}（${from} - ${to}）`
+  // 标题命名：自定义总结用用户起的名字；单日（日报）只显示一个日期；区间类型「起 - 止」
+  let title: string
+  if (genType.value === 'custom') title = customTitle.value.trim()
+  else if (fromDate.value === toDate.value) title = `${label}（${from}）`
+  else title = `${label}（${from} - ${to}）`
   emit('update:modelValue', false)
   await router.push({ name: 'edit', params: { type: genType.value, id: 'new' } })
   // 通过路由 query 传递草稿（编辑页 onMounted 后写入表单）
@@ -123,7 +131,7 @@ async function adopt(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`AI 生成${REPORT_TYPES[type].label}`" width="680px" top="6vh">
+  <el-dialog v-model="visible" :title="genType === 'daily' ? 'AI 帮写日报' : `AI 生成${REPORT_TYPES[genType].label}`" width="680px" top="6vh">
     <div style="display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px">
       <div>
         <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">总结类型</div>
@@ -156,16 +164,26 @@ async function adopt(): Promise<void> {
     </div>
 
     <div style="margin-top: 14px">
-      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">领导要求 / 生成约束（拼入 Prompt）</div>
+      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">补充要求（可选）</div>
       <el-input
         v-model="requirement"
         type="textarea"
         :rows="3"
-        placeholder="例如：控制在 500 字以内；突出量化成果；按「背景-动作-结果」结构；开头不用客套话……"
+        placeholder="字数、侧重点、格式等特殊要求"
       />
     </div>
 
-    <el-alert :closable="false" style="margin-top: 14px" :type="materialCount > 0 ? 'info' : 'warning'">
+    <!-- 素材来源：日报 = 手动粘贴框（Git 提交 / 会议 / 任务等）；总结类 = 库内日报素材统计 -->
+    <div v-if="genType === 'daily'" style="margin-top: 14px">
+      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">今日素材 *</div>
+      <el-input
+        v-model="materialBox"
+        type="textarea"
+        :rows="7"
+        placeholder="把今天的痕迹随手粘进来——Git 提交记录、会议要点、任务进展、和 AI 协作干了什么……一段一段随意贴，AI 负责组织成日报"
+      />
+    </div>
+    <el-alert v-else :closable="false" style="margin-top: 14px" :type="materialCount > 0 ? 'info' : 'warning'">
       <template #title>
         {{ materialCount > 0 ? `已找到 ${materialCount} 篇日报素材（${fromDate} ~ ${toDate}），生成时全部作为上下文` : '该时间段内没有日报素材，请先补写日报或调整时间段' }}
       </template>

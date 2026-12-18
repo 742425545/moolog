@@ -34,3 +34,7 @@ tmp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------- 本地预览与工具目录 ----------
+.preview/
+.zcode/

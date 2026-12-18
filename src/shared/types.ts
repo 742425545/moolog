@@ -97,6 +97,8 @@ export interface AiGenerateRequest {
   toDate: string
   /** 领导要求 / 生成约束（字数限制、结构、风格等，自由文本，拼入系统提示） */
   requirement: string
+  /** 日报 AI 生成时用户手动粘贴的今日素材（Git 提交 / 会议 / 任务等），提供时替代库内日报素材 */
+  extraMaterial?: string
 }
 
 /** AI 流式事件（主进程 → 渲染进程，channel: moolog:ai-stream） */
@@ -176,5 +178,31 @@ export interface MonthlyOvertime {
   holiday: number
 }
 
+/** 下班提醒设置（settings 表 key='reminder' 的 JSON 值） */
+export interface ReminderSettings {
+  /** 是否启用下班写日报提醒 */
+  enabled: boolean
+  /** 下班时间 HH:mm（24 小时制，各公司不同可自行调整），到点且当天未写日报时弹系统通知 */
+  offWorkTime: string
+}
+
+/** 日报模板设置（settings 表 key='dailyTemplate' 的 JSON 值） */
+export interface DailyTemplateSettings {
+  /** Markdown 模板正文，新建日报时预填；支持占位符 {{date}}（日期）/ {{week}}（周几） */
+  content: string
+}
+
+/** 自动备份设置（settings 表 key='backup' 的 JSON 值） */
+export interface BackupSettings {
+  /** 是否启用每日自动备份（到备份时间且当天未备份时执行一份，滚动保留 keepCount 份） */
+  enabled: boolean
+  /** 自动备份保留份数 */
+  keepCount: number
+  /** 备份目录（空 = 默认「数据目录\backups」），目录不存在时自动创建 */
+  dir: string
+  /** 每天备份时间 HH:mm（空 = 每天首次启动时立即备份） */
+  time: string
+}
+
 /** 设置键的联合类型 */
-export type SettingsKey = 'ai' | 'appearance' | 'prompt' | 'stats'
+export type SettingsKey = 'ai' | 'appearance' | 'prompt' | 'stats' | 'reminder' | 'dailyTemplate' | 'backup'

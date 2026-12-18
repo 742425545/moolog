@@ -28,7 +28,7 @@ export interface ReportTypeMeta {
 }
 
 export const REPORT_TYPES: Record<ReportType, ReportTypeMeta> = {
-  daily: { label: '日报', desc: '记录每天的工作内容、日期类型与加班时长', ai: false, hasDayType: true, kicker: 'WORK ARCHIVE · 工作留痕' },
+  daily: { label: '日报', desc: '记录每天的工作内容、日期类型与加班时长；粘贴素材即可 AI 帮写', ai: true, hasDayType: true, kicker: 'WORK ARCHIVE · 工作留痕' },
   weekly: { label: '周报', desc: '汇总一周日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   monthly: { label: '月度总结', desc: '汇总当月日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
   quarterly: { label: '季度总结', desc: '汇总季度日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
@@ -58,6 +58,11 @@ export function isWeekend(dateStr: string): boolean {
   return day === 0 || day === 6
 }
 
+/** 日报模板占位符替换：{{date}} = 日期（YYYY-MM-DD）、{{week}} = 周几（如 周五）；无占位符原样返回 */
+export function applyDailyTemplate(tpl: string, dateStr: string): string {
+  return tpl.replaceAll('{{date}}', dateStr).replaceAll('{{week}}', '周' + WEEK_CN[parseDate(dateStr).getDay()])
+}
+
 /**
  * AI 快捷时间段：按报表类型返回「本周期 / 上一周期」。
  * 周报以周一为一周起点；季度按自然季度。
@@ -65,6 +70,14 @@ export function isWeekend(dateStr: string): boolean {
 export function quickPeriods(type: ReportType): Array<{ label: string; from: string; to: string }> {
   const now = new Date()
   const today = fmtDate(now)
+  if (type === 'daily') {
+    const yesterday = new Date(now)
+    yesterday.setDate(now.getDate() - 1)
+    return [
+      { label: '今天', from: today, to: today },
+      { label: '昨天', from: fmtDate(yesterday), to: fmtDate(yesterday) }
+    ]
+  }
   if (type === 'weekly') {
     const monday = new Date(now)
     monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))

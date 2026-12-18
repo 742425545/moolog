@@ -61,7 +61,8 @@ watch(current, () => { if (scrollRef.value) scrollRef.value.scrollTop = 0 })
       </div>
       <div ref="scrollRef" class="sd-content md-preview" v-html="previewHtml" />
       <div class="sd-actions">
-        <el-button @click="emit('export', current)">导出 Word</el-button>
+        <!-- 日报内容短不提供导出，仅总结类报表导出 Word -->
+        <el-button v-if="!isDaily" @click="emit('export', current)">导出 Word</el-button>
         <el-button type="danger" plain @click="emit('delete', current)">删除</el-button>
         <el-button type="primary" @click="emit('open', current)">编辑</el-button>
       </div>

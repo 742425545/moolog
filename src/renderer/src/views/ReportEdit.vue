@@ -9,7 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { marked } from 'marked'
-import { DAY_TYPE_LABEL, REPORT_TYPES, fmtDate, smartDayType } from '../config/reports'
+import { DAY_TYPE_LABEL, REPORT_TYPES, applyDailyTemplate, fmtDate, smartDayType } from '../config/reports'
 import type { DayType, Report, ReportType } from '@shared/types'
 
 const route = useRoute()
@@ -103,6 +103,10 @@ async function load(): Promise<void> {
       periodStart.value = route.query.today === '1' ? fmtDate(new Date()) : ''
       workHours.value = 8
       overtimeHours.value = 0
+      // 预填用户自定义日报模板（占位符按今天/所选日期替换；未配置则保持空白）。
+      // 判空保护：AI「采用草稿」事件可能先于本 await 写入正文，不能被空模板覆盖
+      const tpl = await window.moolog.settings.getDailyTemplate()
+      if (!content.value) content.value = applyDailyTemplate(tpl.content, periodStart.value || fmtDate(new Date()))
     } else {
       periodStart.value = ''
     }

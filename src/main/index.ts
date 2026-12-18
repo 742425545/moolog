@@ -6,7 +6,11 @@ import path from 'node:path'
 import fs from 'node:fs'
 import Database from 'better-sqlite3'
 import { migrate } from './db/report'
+import { getSettings } from './db/settings'
 import { registerIpc } from './ipc'
+import { DEFAULT_BACKUP, startBackupScheduler } from './services/data'
+import { startReminderScheduler } from './services/reminder'
+import type { BackupSettings } from '@shared/types'
 
 // 部分 Windows 环境（无独显 / 远程桌面 / 受限账户）GPU 进程会崩溃导致白屏，
 // 禁用硬件加速改用软件渲染，保证窗口可靠显示（界面无重度动画，性能影响可忽略）。
@@ -66,6 +70,11 @@ function initDatabase(): Database.Database {
 app.whenReady().then(() => {
   const db = initDatabase()
   registerIpc(db)
+  // 通知归组到 MooLog（Windows 上系统通知依赖 AppUserModelId）
+  app.setAppUserModelId('com.moolog.app')
+  // 下班写日报提醒 + 每日自动备份（均为静默后台任务，失败不阻断启动）
+  startReminderScheduler(db)
+  startBackupScheduler(db, () => getSettings<BackupSettings>(db, 'backup', DEFAULT_BACKUP))
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

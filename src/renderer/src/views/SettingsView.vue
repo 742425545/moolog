@@ -2,20 +2,21 @@
 /**
  * 系统设置中心：外观与体验 / AI 助手 / 统计口径 / 数据与备份 / 关于 MooLog。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
 import CowMark from '../components/CowMark.vue'
 import { DEFAULT_STATS, monthlyToHourly } from '@shared/overtime'
 import { toPlain } from '../utils/plain'
-import type { AiProtocol, AiSettings, AppearanceSettings, PromptSettings, StatsSettings } from '@shared/types'
+import type { AiProtocol, AiSettings, AppearanceSettings, BackupSettings, DailyTemplateSettings, PromptSettings, ReminderSettings, StatsSettings } from '@shared/types'
 
 /* ---- 分类导航 ---- */
-const activeTab = ref<'appearance' | 'ai' | 'stats' | 'data' | 'about'>('appearance')
+const activeTab = ref<'appearance' | 'ai' | 'stats' | 'daily' | 'data' | 'about'>('appearance')
 const tabs = [
   { key: 'appearance', label: '外观与体验' },
   { key: 'ai', label: 'AI 助手' },
   { key: 'stats', label: '统计口径' },
+  { key: 'daily', label: '日报习惯' },
   { key: 'data', label: '数据与备份' },
   { key: 'about', label: '关于 MooLog' }
 ] as const
@@ -92,6 +93,56 @@ async function saveStatsCfg(): Promise<void> {
   ElMessage.success('统计口径已保存')
 }
 
+/* ---- 日报习惯：下班提醒 + 日报模板 ---- */
+const reminder = ref<ReminderSettings>({ enabled: false, offWorkTime: '18:00' })
+const tpl = ref<DailyTemplateSettings>({ content: '' })
+
+async function saveReminder(): Promise<void> {
+  await window.moolog.settings.saveReminder(toPlain(reminder.value))
+  ElMessage.success('提醒设置已保存')
+}
+async function saveTemplate(): Promise<void> {
+  await window.moolog.settings.saveDailyTemplate(toPlain(tpl.value))
+  ElMessage.success('日报模板已保存')
+}
+
+/* ---- 自动备份 ---- */
+const backupCfg = ref<BackupSettings>({ enabled: true, keepCount: 7, dir: '', time: '' })
+/** 备份目录展示（空 = 默认目录） */
+const backupDirDisplay = computed(() => backupCfg.value.dir.trim() || `${dataPath.value}\\backups`)
+
+async function saveBackupCfg(): Promise<void> {
+  await window.moolog.settings.saveBackup(toPlain(backupCfg.value))
+  ElMessage.success('备份设置已保存')
+}
+
+/** 更改备份目录：主进程弹原生目录选择框，选完即存 */
+async function onPickBackupDir(): Promise<void> {
+  const dir = await window.moolog.data.pickBackupDir()
+  if (!dir) return
+  backupCfg.value.dir = dir
+  await saveBackupCfg()
+}
+
+/** 恢复默认备份目录（数据目录\backups） */
+async function onResetBackupDir(): Promise<void> {
+  backupCfg.value.dir = ''
+  await saveBackupCfg()
+}
+
+/** 从备份还原：主进程完成选文件→确认→快照→覆盖→重启全流程 */
+async function onRestore(): Promise<void> {
+  dataBusy.value = true
+  try {
+    const r = await window.moolog.data.restoreBackup()
+    if (!r.ok && r.message !== '已取消') ElMessage.error(r.message)
+  } catch (err) {
+    ElMessage.error(`还原异常：${(err as Error).message}`)
+  } finally {
+    dataBusy.value = false
+  }
+}
+
 /* ---- 数据 ---- */
 const dataPath = ref('')
 const dataBusy = ref(false)
@@ -124,6 +175,9 @@ onMounted(async () => {
   ai.value = await window.moolog.settings.getAi()
   prompt.value = await window.moolog.settings.getPrompt()
   statsCfg.value = await window.moolog.settings.getStats()
+  reminder.value = await window.moolog.settings.getReminder()
+  tpl.value = await window.moolog.settings.getDailyTemplate()
+  backupCfg.value = await window.moolog.settings.getBackup()
   dataPath.value = await window.moolog.settings.dataPath()
 })
 </script>
@@ -249,6 +303,35 @@ onMounted(async () => {
           </div>
         </section>
 
+        <!-- 日报习惯：下班提醒 + 日报模板 -->
+        <section v-if="activeTab === 'daily'" class="settings-section">
+          <h3>下班提醒</h3>
+          <p class="sec-desc">到下班时间还没写今天的日报时，弹一条系统通知。各公司下班时间不同，自己定；一天最多提醒一次，写了日报就安静。</p>
+          <el-form label-position="top" style="max-width: 520px">
+            <div style="display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap">
+              <el-form-item label="启用提醒">
+                <el-switch v-model="reminder.enabled" @change="saveReminder" />
+              </el-form-item>
+              <el-form-item label="下班时间">
+                <el-time-select v-model="reminder.offWorkTime" start="08:00" end="23:30" step="00:30" style="width: 140px" @change="saveReminder" />
+              </el-form-item>
+            </div>
+          </el-form>
+
+          <h3 style="margin-top: 28px">日报模板</h3>
+          <p class="sec-desc" v-pre>新建日报时自动预填这份 Markdown 模板，公司格式各不相同，改成你的样子。占位符：{{date}} = 日期（2026-12-18）、{{week}} = 周几（周五）。留空则不预填。</p>
+          <el-input
+            v-model="tpl.content"
+            type="textarea"
+            :rows="8"
+            style="max-width: 640px"
+            placeholder="## 今日完成&#10;- &#10;&#10;## 问题与思考&#10;- &#10;&#10;## 明日计划&#10;- "
+          />
+          <div style="display: flex; justify-content: flex-end; max-width: 640px; margin-top: 12px">
+            <el-button type="primary" @click="saveTemplate">保存模板</el-button>
+          </div>
+        </section>
+
         <!-- 数据与备份 -->
         <section v-if="activeTab === 'data'" class="settings-section">
           <h3>数据与备份</h3>
@@ -258,6 +341,41 @@ onMounted(async () => {
             <el-button :icon="Download" :loading="dataBusy" @click="onBackup">备份数据库</el-button>
             <el-button :icon="FolderOpened" :loading="dataBusy" @click="onExportMd">导出全部 Markdown</el-button>
           </div>
+
+          <h3 style="margin-top: 28px">每日自动备份</h3>
+          <p class="sec-desc">每天到设定时间自动备份一份（错过时间点开机也会补上），滚动保留最近几份，超出自动清理最旧的——就算忘了手动备份，数据也有兜底。</p>
+          <el-form label-position="top" style="max-width: 640px">
+            <div style="display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap">
+              <el-form-item label="启用自动备份">
+                <el-switch v-model="backupCfg.enabled" @change="saveBackupCfg" />
+              </el-form-item>
+              <el-form-item label="备份时间">
+                <el-time-select
+                  v-model="backupCfg.time"
+                  start="00:00"
+                  end="23:30"
+                  step="00:30"
+                  clearable
+                  placeholder="启动时备份"
+                  style="width: 140px"
+                  @change="saveBackupCfg"
+                />
+                <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">留空 = 每天首次启动时立即备份</div>
+              </el-form-item>
+              <el-form-item label="保留份数">
+                <el-input-number v-model="backupCfg.keepCount" :min="1" :max="30" :step="1" :precision="0" @change="saveBackupCfg" />
+              </el-form-item>
+            </div>
+          </el-form>
+          <div class="path-box">🗂 {{ backupDirDisplay }}\moolog-YYYYMMDD.db</div>
+          <div style="display: flex; gap: 10px; margin-top: 10px">
+            <el-button size="small" @click="onPickBackupDir">更改备份目录…</el-button>
+            <el-button v-if="backupCfg.dir.trim()" size="small" @click="onResetBackupDir">恢复默认目录</el-button>
+          </div>
+
+          <h3 style="margin-top: 28px">还原备份</h3>
+          <p class="sec-desc">从一份备份文件恢复全部数据：选择备份 → 确认 → 自动重启。还原前会先把当前数据快照一份（moolog-before-restore-….db），还原错了也能退回来。</p>
+          <el-button type="warning" plain :loading="dataBusy" @click="onRestore">从备份还原…</el-button>
           <el-alert type="success" :closable="false" style="margin-top: 14px" title="SQLite 单文件 · 自动保存 · 无需联网 · 备份前自动收紧 WAL 日志保证文件完整" />
         </section>
 

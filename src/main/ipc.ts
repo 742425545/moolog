@@ -18,13 +18,17 @@ import {
 import { getSettings, setSettings } from './db/settings'
 import { cancelGenerate, generateReport, testConnection } from './services/ai'
 import { buildReportDocx } from './services/export-word'
-import { backupDatabase, exportAllMarkdown } from './services/data'
+import { backupDatabase, DEFAULT_BACKUP, exportAllMarkdown, restoreFromBackup } from './services/data'
+import { DEFAULT_REMINDER } from './services/reminder'
 import { DEFAULT_STATS } from '@shared/overtime'
 import type {
   AiGenerateRequest,
   AiSettings,
   AppearanceSettings,
+  BackupSettings,
+  DailyTemplateSettings,
   PromptSettings,
+  ReminderSettings,
   Report,
   ReportListQuery,
   ReportSaveRequest,
@@ -34,6 +38,7 @@ import type {
 /** 默认设置值（首次使用时） */
 const DEFAULT_APPEARANCE: AppearanceSettings = { theme: 'green', layout: 'sidebar', listStyle: 'table' }
 const DEFAULT_PROMPT: PromptSettings = { extra: '语言简洁务实，多用动词开头；量化成果优先；不夸大、不虚构未做的事。' }
+const DEFAULT_TEMPLATE: DailyTemplateSettings = { content: '' }
 
 /** 读取 AI 设置：旧结构（无 protocol 字段）补默认协议 openai，其余原样返回 */
 function normalizeAi(db: DatabaseType): AiSettings {
@@ -64,6 +69,13 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('settings:savePrompt', (_e, v: PromptSettings) => setSettings(db, 'prompt', v))
   ipcMain.handle('settings:getStats', () => getSettings(db, 'stats', DEFAULT_STATS))
   ipcMain.handle('settings:saveStats', (_e, v: StatsSettings) => setSettings(db, 'stats', v))
+  ipcMain.handle('settings:getReminder', () => getSettings(db, 'reminder', DEFAULT_REMINDER))
+  ipcMain.handle('settings:saveReminder', (_e, v: ReminderSettings) => setSettings(db, 'reminder', v))
+  ipcMain.handle('settings:getDailyTemplate', () => getSettings(db, 'dailyTemplate', DEFAULT_TEMPLATE))
+  ipcMain.handle('settings:saveDailyTemplate', (_e, v: DailyTemplateSettings) => setSettings(db, 'dailyTemplate', v))
+  // 读取备份设置：旧结构缺 dir/time 字段时由默认值补齐（展开覆盖，不回写库）
+  ipcMain.handle('settings:getBackup', (): BackupSettings => ({ ...DEFAULT_BACKUP, ...getSettings<Partial<BackupSettings>>(db, 'backup', {}) }))
+  ipcMain.handle('settings:saveBackup', (_e, v: BackupSettings) => setSettings(db, 'backup', v))
   ipcMain.handle('settings:testAi', (_e, v: AiSettings) => testConnection(v))
   // 与数据库实际位置保持一致（app.getPath('userData')）
   ipcMain.handle('app:dataPath', () => app.getPath('userData'))
@@ -90,6 +102,17 @@ export function registerIpc(db: DatabaseType): void {
   /* ---- 数据与备份 ---- */
   ipcMain.handle('data:backup', () => backupDatabase(db))
   ipcMain.handle('data:exportMd', () => exportAllMarkdown(db))
+  // 自动备份：弹原生目录选择框（渲染层无法弹系统对话框），返回所选目录或空串表示取消
+  ipcMain.handle('data:pickBackupDir', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const { canceled, filePaths } = await dialog.showOpenDialog(win!, {
+      title: '选择自动备份目录',
+      defaultPath: getSettings<Partial<BackupSettings>>(db, 'backup', {}).dir || undefined,
+      properties: ['openDirectory', 'createDirectory']
+    })
+    return canceled || !filePaths[0] ? '' : filePaths[0]
+  })
+  ipcMain.handle('data:restoreBackup', () => restoreFromBackup(db))
 
   /* ---- Word 导出 ---- */
   ipcMain.handle('export:word', async (event, reportId: number) => {

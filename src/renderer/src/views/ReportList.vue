@@ -6,8 +6,9 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search, Refresh, MagicStick, Download } from '@element-plus/icons-vue'
+import { Plus, Search, Refresh, MagicStick, Download, EditPen, Delete } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, REPORT_TYPES, WEEK_CN, fmtHours, parseDate } from '../config/reports'
+import { LEGAL_MONTHLY_OVERTIME } from '@shared/overtime'
 import AiGenerateDialog from '../components/AiGenerateDialog.vue'
 import TimelineList from '../components/TimelineList.vue'
 import SplitList from '../components/SplitList.vue'
@@ -137,7 +138,7 @@ onMounted(() => {
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div style="display: flex; gap: 9px">
-        <el-button v-if="!isDaily" :icon="MagicStick" type="primary" plain @click="aiVisible = true">AI 生成{{ meta.label }}</el-button>
+        <el-button :icon="MagicStick" type="primary" plain @click="aiVisible = true">{{ isDaily ? 'AI 帮写日报' : `AI 生成${meta.label}` }}</el-button>
         <el-button :icon="Plus" type="primary" @click="openCreate">新建{{ meta.label }}</el-button>
       </div>
     </header>
@@ -145,7 +146,18 @@ onMounted(() => {
     <!-- 统计概览条（仅日报） -->
     <div v-if="isDaily" class="stats-bar">
       <div class="stat-card"><div class="stat-ico">📄</div><div><div class="stat-val">{{ stats.count }}<small>篇</small></div><div class="stat-label">本月日报</div></div></div>
-      <div class="stat-card warn"><div class="stat-ico">⏰</div><div><div class="stat-val">{{ fmtHours(stats.total) }}<small>h</small></div><div class="stat-label">本月加班合计</div></div></div>
+      <div class="stat-card warn" :class="{ 'over-line': stats.total > LEGAL_MONTHLY_OVERTIME }">
+        <div class="stat-ico">⏰</div>
+        <div style="flex: 1; min-width: 0">
+          <div class="stat-val">{{ fmtHours(stats.total) }}<small>h</small></div>
+          <div class="stat-label">
+            {{ stats.total > LEGAL_MONTHLY_OVERTIME
+              ? `本月加班已超红线 ${fmtHours(stats.total - LEGAL_MONTHLY_OVERTIME)}h`
+              : `本月加班 · 距 36h 红线还有 ${fmtHours(LEGAL_MONTHLY_OVERTIME - stats.total)}h` }}
+          </div>
+          <div class="stat-progress"><i :style="{ width: Math.min(100, (stats.total / LEGAL_MONTHLY_OVERTIME) * 100) + '%' }" /></div>
+        </div>
+      </div>
       <div class="stat-card"><div class="stat-ico">📅</div><div><div class="stat-val">{{ fmtHours(stats.workday) }}<small>h</small></div><div class="stat-label">工作日加班</div></div></div>
       <div class="stat-card"><div class="stat-ico">🐂</div><div><div class="stat-val">{{ fmtHours(stats.weekendHoliday) }}<small>h</small></div><div class="stat-label">休息日/节假日加班</div></div></div>
     </div>
@@ -224,29 +236,26 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column label="更新时间" width="140" prop="updatedAt" />
-        <el-table-column label="操作" width="128" fixed="right">
+        <el-table-column label="操作" :width="isDaily ? 72 : 104" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link :icon="Download" @click="onExport(row)">导出</el-button>
-            <el-button link type="danger" @click="onDelete(row)">删除</el-button>
+            <div class="row-actions">
+              <el-tooltip content="编辑" placement="top" :show-after="300">
+                <button class="icon-act" aria-label="编辑" @click="openEdit(row)"><el-icon><EditPen /></el-icon></button>
+              </el-tooltip>
+              <!-- 日报内容短，不提供 Word 导出（周报/月报等总结类保留） -->
+              <el-tooltip v-if="!isDaily" content="导出 Word" placement="top" :show-after="300">
+                <button class="icon-act" aria-label="导出 Word" @click="onExport(row)"><el-icon><Download /></el-icon></button>
+              </el-tooltip>
+              <el-tooltip content="删除" placement="top" :show-after="300">
+                <button class="icon-act danger" aria-label="删除" @click="onDelete(row)"><el-icon><Delete /></el-icon></button>
+              </el-tooltip>
+            </div>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty :description="`暂无${meta.label}，点击右上角「新建${isDaily ? '' : '或 AI 生成'}${meta.label}」开始`" :image-size="72" />
+          <el-empty :description="`暂无${meta.label}，点击右上角「新建或 AI 生成${meta.label}」开始`" :image-size="72" />
         </template>
       </el-table>
-      <div style="display: flex; justify-content: flex-end; margin-top: 12px">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @current-change="load"
-          @size-change="onSearch"
-        />
-      </div>
     </el-card>
     </template>
 
@@ -268,7 +277,24 @@ onMounted(() => {
       @delete="onDelete"
     />
 
-    <!-- AI 生成对话框 -->
-    <AiGenerateDialog v-if="!isDaily" v-model="aiVisible" :type="type" @adopted="onAdopted" />
+    <!-- 分页条：三种列表风格共用（table 卡片外独立托盘） -->
+    <div class="pager-bar">
+      <span class="pager-hint">
+        <template v-if="isDaily">🐄 已放牧 <b>{{ total }}</b> 天</template>
+        <template v-else>共 <b>{{ total }}</b> 篇{{ meta.label }}</template>
+      </span>
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="prev, pager, next, sizes"
+        @current-change="load"
+        @size-change="onSearch"
+      />
+    </div>
+
+    <!-- AI 生成对话框（日报=手动素材帮写；总结类=汇总库内日报） -->
+    <AiGenerateDialog v-model="aiVisible" :type="type" @adopted="onAdopted" />
   </div>
 </template>

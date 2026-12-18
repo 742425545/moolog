@@ -25,8 +25,12 @@ function buildSystemPrompt(req: AiGenerateRequest, promptSettings: PromptSetting
   return lines.join('\n')
 }
 
-/** 构建用户消息：时间段 + 每篇日报素材（含工时与加班信息） */
+/** 构建用户消息：时间段 + 每篇日报素材（含工时与加班信息）；日报走手动粘贴素材（extraMaterial） */
 function buildUserPrompt(db: DatabaseType, req: AiGenerateRequest): { text: string; materialCount: number } {
+  // 日报 AI 帮写：用户手动粘贴的今日素材直接作为上下文，不查库内日报
+  if (req.extraMaterial?.trim()) {
+    return { text: `日期：${req.fromDate}\n用户提供的今日素材：\n\n${req.extraMaterial.trim()}`, materialCount: 1 }
+  }
   const material = listDailyMaterial(db, req.fromDate, req.toDate)
   const body = material
     .map((m) => {

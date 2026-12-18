@@ -4,6 +4,7 @@
  * 从 HTML 原型翻译，接正式数据源。
  */
 import { computed } from 'vue'
+import { Delete, Download } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, WEEK_CN, parseDate, REPORT_TYPES } from '../config/reports'
 import type { Report } from '@shared/types'
 
@@ -44,9 +45,14 @@ const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report
           <p class="tl-summary">{{ r.content.replace(/[#\-*\n]/g, ' ').trim().slice(0, 80) }}</p>
           <div class="tl-meta">
             <span>更新于 {{ r.updatedAt }}</span>
-            <span class="tl-actions">
-              <el-button link size="small" @click.stop="emit('export', r)">导出</el-button>
-              <el-button link size="small" type="danger" @click.stop="emit('delete', r)">删除</el-button>
+            <span class="tl-actions row-actions">
+              <!-- 日报内容短不提供导出，仅总结类报表导出 Word -->
+              <el-tooltip v-if="type !== 'daily'" content="导出 Word" placement="top" :show-after="300">
+                <button class="icon-act" aria-label="导出 Word" @click.stop="emit('export', r)"><el-icon><Download /></el-icon></button>
+              </el-tooltip>
+              <el-tooltip content="删除" placement="top" :show-after="300">
+                <button class="icon-act danger" aria-label="删除" @click.stop="emit('delete', r)"><el-icon><Delete /></el-icon></button>
+              </el-tooltip>
             </span>
           </div>
         </div>

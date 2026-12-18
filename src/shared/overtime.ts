@@ -12,6 +12,9 @@ export const LEGAL_WORK_DAYS_PER_MONTH = 21.75
 /** 法定标准日工作时间（小时） */
 export const LEGAL_HOURS_PER_DAY = 8
 
+/** 法定月加班上限（36 小时）：《劳动法》第四十一条，月度加班红线 */
+export const LEGAL_MONTHLY_OVERTIME = 36
+
 /** 月薪 → 法定时薪（元/小时）= 月薪 ÷ 21.75 天 ÷ 8 小时 */
 export function monthlyToHourly(monthlySalary: number): number {
   if (monthlySalary <= 0) return 0

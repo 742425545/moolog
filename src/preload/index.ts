@@ -8,9 +8,12 @@ import type {
   AiSettings,
   AppearanceSettings,
   AiStreamEvent,
+  BackupSettings,
+  DailyTemplateSettings,
   MonthlyOvertime,
   OvertimeSummary,
   PromptSettings,
+  ReminderSettings,
   Report,
   ReportListQuery,
   ReportSaveRequest,
@@ -38,6 +41,12 @@ const api = {
     savePrompt: (v: PromptSettings) => ipcRenderer.invoke('settings:savePrompt', v) as Promise<void>,
     getStats: () => ipcRenderer.invoke('settings:getStats') as Promise<StatsSettings>,
     saveStats: (v: StatsSettings) => ipcRenderer.invoke('settings:saveStats', v) as Promise<void>,
+    getReminder: () => ipcRenderer.invoke('settings:getReminder') as Promise<ReminderSettings>,
+    saveReminder: (v: ReminderSettings) => ipcRenderer.invoke('settings:saveReminder', v) as Promise<void>,
+    getDailyTemplate: () => ipcRenderer.invoke('settings:getDailyTemplate') as Promise<DailyTemplateSettings>,
+    saveDailyTemplate: (v: DailyTemplateSettings) => ipcRenderer.invoke('settings:saveDailyTemplate', v) as Promise<void>,
+    getBackup: () => ipcRenderer.invoke('settings:getBackup') as Promise<BackupSettings>,
+    saveBackup: (v: BackupSettings) => ipcRenderer.invoke('settings:saveBackup', v) as Promise<void>,
     testAi: (v: AiSettings) => ipcRenderer.invoke('settings:testAi', v) as Promise<{ ok: boolean; message: string }>,
     dataPath: () => ipcRenderer.invoke('app:dataPath') as Promise<string>
   },
@@ -50,7 +59,11 @@ const api = {
   /** 数据与备份 */
   data: {
     backup: () => ipcRenderer.invoke('data:backup') as Promise<{ ok: boolean; message: string }>,
-    exportMd: () => ipcRenderer.invoke('data:exportMd') as Promise<{ ok: boolean; message: string }>
+    exportMd: () => ipcRenderer.invoke('data:exportMd') as Promise<{ ok: boolean; message: string }>,
+    /** 弹原生目录选择框选自动备份目录（默认打开当前配置目录）；取消返回空串 */
+    pickBackupDir: () => ipcRenderer.invoke('data:pickBackupDir') as Promise<string>,
+    /** 从备份文件还原：覆盖当前数据并自动重启 */
+    restoreBackup: () => ipcRenderer.invoke('data:restoreBackup') as Promise<{ ok: boolean; message: string }>
   },
   /** AI 生成：返回 requestId，增量文本经 onAiStream 订阅 */
   ai: {
