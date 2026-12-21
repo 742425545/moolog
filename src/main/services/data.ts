@@ -1,43 +1,67 @@
 /**
  * 数据服务：数据库文件备份（手动 / 每日自动 / 还原）与全量 Markdown 导出。
+ * 还原流程：校验备份可用 → 还原前快照防呆 → 先落临时文件再关库换文件（把不可逆窗口压到一次 rename）→ 自动重启。
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import Database from 'better-sqlite3'
 import { app, dialog, BrowserWindow } from 'electron'
 import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
+import { selectExpiredBackups } from '@shared/backup'
 import { dueForDailyRun, toDateStr } from '@shared/reminder'
-import type { BackupSettings, DayType, ReportType } from '@shared/types'
+import { nowStr } from '../db/report'
+import { getSetting, getSettings, setSettings } from '../db/settings'
 import type { DatabaseType } from '../db/types'
-import { getSettings } from '../db/settings'
+import type { BackupSettings, BackupStatus, DayType, IpcResult, ReportType } from '@shared/types'
+import { log } from './logger'
 
-/** 自动备份默认值：开启、启动即备份、保留 7 份、存默认目录 */
-export const DEFAULT_BACKUP: BackupSettings = { enabled: true, keepCount: 7, dir: '', time: '' }
+/** 备份目录：用户配置优先，否则「数据目录\backups」（只算路径，不建目录） */
+function backupDirOf(settings: { dir: string }): string {
+  return settings.dir.trim() || path.join(app.getPath('userData'), 'backups')
+}
 
-/** 备份目录：用户配置优先，否则「数据目录\backups」；目录不存在时自动创建并返回 */
-function ensureBackupDir(settings: BackupSettings): string {
-  const dir = settings.dir.trim() || path.join(app.getPath('userData'), 'backups')
+/** 确保备份目录存在并返回其路径 */
+function ensureBackupDir(settings: { dir: string }): string {
+  const dir = backupDirOf(settings)
   fs.mkdirSync(dir, { recursive: true })
   return dir
 }
 
+/** 最近一次已记录的失败原因（调度器每 30 秒轮询，同一错误只记录一次，不刷屏） */
+let lastLoggedError = ''
+
+/** 记录自动备份运行状态（设置页展示；失败同时写主进程日志） */
+function recordBackupStatus(db: DatabaseType, lastError = ''): void {
+  if (lastError && lastError === lastLoggedError) return
+  lastLoggedError = lastError
+  try {
+    setSettings(db, 'backupStatus', { lastAt: nowStr(), lastError } satisfies BackupStatus)
+  } catch {
+    /* 状态记录失败不影响主流程 */
+  }
+  if (lastError) log(`自动备份失败：${lastError}`)
+}
+
 /**
  * 每日自动备份（满足条件时执行一次）：启用 && 今天未备份 && 已到备份时间（空=启动即备份）。
- * 文件名 moolog-YYYYMMDD.db 判重；超出保留份数删最旧的。失败静默（手动备份仍可用，不阻断启动）。
+ * 文件名 moolog-YYYYMMDD.db 判重；超出保留份数删最旧的。失败记录状态与日志（不再完全静默）。
  */
 export function runDailyBackupIfNeeded(db: DatabaseType, settings: BackupSettings): void {
   if (!settings.enabled || settings.keepCount < 1) return
   try {
+    // 先判「今天已备份」（纯路径计算，不做文件系统写操作），未到点直接返回
+    const target = path.join(backupDirOf(settings), `moolog-${toDateStr(new Date()).replace(/-/g, '')}.db`)
+    if (fs.existsSync(target)) return
+    if (!dueForDailyRun(settings.time, new Date())) return
     const dir = ensureBackupDir(settings)
-    const target = path.join(dir, `moolog-${toDateStr(new Date()).replace(/-/g, '')}.db`)
-    if (fs.existsSync(target)) return // 今天已备份
-    if (!dueForDailyRun(settings.time, new Date())) return // 未到备份时间
     db.pragma('wal_checkpoint(TRUNCATE)')
     fs.copyFileSync(db.name, target)
-    // 滚动清理：文件名含日期，字典序即时间序
-    const files = fs.readdirSync(dir).filter((f) => /^moolog-\d{8}\.db$/.test(f)).sort()
-    for (const old of files.slice(0, Math.max(0, files.length - settings.keepCount))) fs.unlinkSync(path.join(dir, old))
-  } catch {
-    // 目录不可写等场景静默跳过
+    for (const old of selectExpiredBackups(fs.readdirSync(dir), settings.keepCount)) {
+      fs.unlinkSync(path.join(dir, old))
+    }
+    recordBackupStatus(db)
+  } catch (err) {
+    recordBackupStatus(db, (err as Error).message)
   }
 }
 
@@ -50,21 +74,42 @@ export function startBackupScheduler(db: DatabaseType, getBackupSettings: () => 
 }
 
 /**
- * 从备份还原：选备份文件 → 确认 → 先把当前数据留一份「还原前快照」防呆 →
- * 关库、覆盖、清 WAL 残留 → 自动重启应用。任一步用户取消则原样返回。
+ * 校验备份文件是可用的 SQLite 库：只读打开跑 quick_check，并确认含 report 表。
+ * 返回 null 表示可用，否则为错误文案。
  */
-export async function restoreFromBackup(db: DatabaseType): Promise<{ ok: boolean; message: string }> {
-  const win = BrowserWindow.getFocusedWindow()
-  // 还原对话框默认打开用户配置的备份目录（未配置则系统默认位置）
-  const startDir = getSettings<BackupSettings>(db, 'backup', DEFAULT_BACKUP).dir.trim()
+function verifyBackupFile(file: string): string | null {
+  let probe: Database.Database
+  try {
+    probe = new Database(file, { readonly: true })
+  } catch (err) {
+    return `无法读取备份文件（不是有效的 SQLite 数据库）：${(err as Error).message}`
+  }
+  try {
+    const check = probe.pragma('quick_check', { simple: true }) as unknown
+    if (String(check).toLowerCase() !== 'ok') return `备份文件完整性检查未通过：${String(check)}`
+    const hasReport = probe.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'report'").get()
+    if (!hasReport) return '所选文件不是 MooLog 的备份（缺少 report 表）'
+    return null
+  } finally {
+    probe.close()
+  }
+}
+
+/**
+ * 从备份还原：选备份文件 → 确认 → 先把当前数据留一份「还原前快照」防呆 →
+ * 校验备份 → 拷到同目录临时文件 → 关库、清 WAL 残留、rename 换文件 → 自动重启。
+ */
+export async function restoreFromBackup(db: DatabaseType, win: BrowserWindow | null): Promise<IpcResult<string>> {
+  const settings = getSetting(db, 'backup')
+  const backupDir = backupDirOf(settings)
   const { canceled, filePaths } = await dialog.showOpenDialog(win!, {
     title: '选择要还原的备份文件',
-    defaultPath: startDir,
+    defaultPath: backupDir,
     filters: [{ name: 'SQLite 数据库', extensions: ['db'] }],
     properties: ['openFile']
   })
   const file = filePaths[0]
-  if (canceled || !file) return { ok: false, message: '已取消' }
+  if (canceled || !file) return { ok: false, error: '已取消', canceled: true }
 
   const confirm = await dialog.showMessageBox(win!, {
     type: 'warning',
@@ -75,30 +120,54 @@ export async function restoreFromBackup(db: DatabaseType): Promise<{ ok: boolean
     defaultId: 0,
     cancelId: 0
   })
-  if (confirm.response !== 1) return { ok: false, message: '已取消' }
+  if (confirm.response !== 1) return { ok: false, error: '已取消', canceled: true }
 
+  // 先校验备份可用，坏文件绝不覆盖当前数据
+  const invalid = verifyBackupFile(file)
+  if (invalid) return { ok: false, error: invalid, canceled: false }
+
+  // 先把备份拷到数据目录下的临时文件（此步失败时原库毫发无损），
+  // 成功后才关库换文件——「库已关闭但文件没换成」的僵尸窗口被压到一次 rename
+  const incoming = `${db.name}.incoming`
   try {
-    // 防呆快照：还原有风险，先保住现状（含时间戳，不参与每日备份滚动清理）
+    // 防呆快照：还原前先保住现状（含时间戳，不参与每日备份滚动清理）
     const stamp = new Date()
     const t = `${pad2(stamp.getHours())}${pad2(stamp.getMinutes())}${pad2(stamp.getSeconds())}`
-    const snap = path.join(startDir, `moolog-before-restore-${toDateStr(stamp).replace(/-/g, '')}-${t}.db`)
-    fs.mkdirSync(startDir, { recursive: true })
+    const snap = path.join(ensureBackupDir(settings), `moolog-before-restore-${toDateStr(stamp).replace(/-/g, '')}-${t}.db`)
     db.pragma('wal_checkpoint(TRUNCATE)')
     fs.copyFileSync(db.name, snap)
-
-    // 关库 → 覆盖 → 清 WAL/SHM 残留（旧日志文件与新数据不匹配会导致数据错乱）
+    fs.copyFileSync(file, incoming)
     db.close()
     for (const suffix of ['-wal', '-shm']) {
       const leftover = db.name + suffix
       if (fs.existsSync(leftover)) fs.unlinkSync(leftover)
     }
-    fs.copyFileSync(file, db.name)
+    fs.renameSync(incoming, db.name)
 
     app.relaunch()
     app.exit(0)
-    return { ok: true, message: '正在还原并重启…' }
+    return { ok: true, value: '正在还原并重启…' }
   } catch (err) {
-    return { ok: false, message: `还原失败：${(err as Error).message}` }
+    log(`还原备份失败：${(err as Error).stack ?? err}`)
+    try {
+      fs.unlinkSync(incoming) // 清掉没派上用场的临时副本
+    } catch {
+      /* 没有残留 */
+    }
+    // 库已关闭后任何失败：重启应用恢复可用（原文件在 rename 前不会被破坏），并弹原生框说明
+    if (!db.open) {
+      void dialog
+        .showMessageBox(win!, {
+          type: 'error',
+          message: '还原失败',
+          detail: `${(err as Error).message}\n\n应用将重启以恢复正常。`
+        })
+        .finally(() => {
+          app.relaunch()
+          app.exit(1)
+        })
+    }
+    return { ok: false, error: `还原失败：${(err as Error).message}`, canceled: false }
   }
 }
 
@@ -112,34 +181,31 @@ const pad2 = (n: number): string => String(n).padStart(2, '0')
 
 /**
  * 备份数据库：WAL 模式下先执行 checkpoint 收紧日志，再复制 db 文件到用户选择的位置。
- * 返回 { ok, message }；用户取消返回 ok=false。
+ * 用户取消返回 canceled=true。
  */
-export async function backupDatabase(db: DatabaseType): Promise<{ ok: boolean; message: string }> {
-  const win = BrowserWindow.getFocusedWindow()
+export async function backupDatabase(db: DatabaseType, win: BrowserWindow | null): Promise<IpcResult<string>> {
   const defaultName = `moolog-backup-${toDateStr(new Date()).replace(/-/g, '')}.db`
   const { canceled, filePath } = await dialog.showSaveDialog(win!, {
     title: '备份 MooLog 数据',
     defaultPath: defaultName,
     filters: [{ name: 'SQLite 数据库', extensions: ['db'] }]
   })
-  if (canceled || !filePath) return { ok: false, message: '已取消' }
+  if (canceled || !filePath) return { ok: false, error: '已取消', canceled: true }
   db.pragma('wal_checkpoint(TRUNCATE)') // 把 WAL 日志合并进主文件，保证备份完整
-  const src = db.name
-  fs.copyFileSync(src, filePath)
-  return { ok: true, message: filePath }
+  fs.copyFileSync(db.name, filePath)
+  return { ok: true, value: filePath }
 }
 
 /**
  * 全量导出 Markdown：选择一个目录，按报表类型建子目录，每篇报表一个 .md 文件。
- * 返回导出的文件数量；用户取消返回 -1。
+ * 用户取消返回 canceled=true。
  */
-export async function exportAllMarkdown(db: DatabaseType): Promise<{ ok: boolean; message: string }> {
-  const win = BrowserWindow.getFocusedWindow()
+export async function exportAllMarkdown(db: DatabaseType, win: BrowserWindow | null): Promise<IpcResult<string>> {
   const { canceled, filePaths } = await dialog.showOpenDialog(win!, {
     title: '选择导出目录',
     properties: ['openDirectory', 'createDirectory']
   })
-  if (canceled || !filePaths[0]) return { ok: false, message: '已取消' }
+  if (canceled || !filePaths[0]) return { ok: false, error: '已取消', canceled: true }
   const root = filePaths[0]
   const rows = db
     .prepare('SELECT * FROM report ORDER BY type ASC, period_start ASC')
@@ -150,6 +216,7 @@ export async function exportAllMarkdown(db: DatabaseType): Promise<{ ok: boolean
     const dir = path.join(root, REPORT_TYPE_LABEL[type] ?? type)
     fs.mkdirSync(dir, { recursive: true })
     const meta: string[] = [`> ${REPORT_TYPE_LABEL[type]} · ${r.period_start}${r.period_start !== r.period_end ? ` 至 ${r.period_end}` : ''}`]
+    if (r.ai_assisted === 1) meta.push('> ✨ 初稿由 AI 辅助生成，本人确认')
     if (type === 'daily') {
       meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as DayType] ?? r.day_type}`)
       if ((r.work_hours as number) > 0) meta.push(`> 当日工作：${r.work_hours} 小时`)
@@ -159,5 +226,10 @@ export async function exportAllMarkdown(db: DatabaseType): Promise<{ ok: boolean
     fs.writeFileSync(file, `# ${r.title}\n\n${meta.join('\n')}\n\n${r.content}\n`)
     count++
   }
-  return { ok: true, message: `已导出 ${count} 个文件至 ${root}` }
+  return { ok: true, value: `已导出 ${count} 个文件至 ${root}` }
+}
+
+/** 读取自动备份运行状态（设置页展示用） */
+export function getBackupStatus(db: DatabaseType): BackupStatus {
+  return getSettings<BackupStatus>(db, 'backupStatus', { lastAt: '', lastError: '' })
 }

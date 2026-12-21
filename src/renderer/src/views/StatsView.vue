@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 统计面板：以「该拿多少加班费」为核心。
+ * 加班统计：以「该拿多少加班费」为核心。
  * 时薪 = 月薪 ÷ 21.75 天 ÷ 8 小时（劳社部发〔2008〕3 号法定口径），用户只需填月薪。
  * 加班费 = Σ(各类型加班时长 × 倍率) × 时薪（劳动合同法第四十四条 1.5 / 2 / 3 倍）。
  */
@@ -9,7 +9,8 @@ import { useRouter } from 'vue-router'
 import { Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { fmtHours, statsRanges } from '../config/reports'
-import { DEFAULT_STATS, monthlyToHourly } from '@shared/overtime'
+import { DEFAULT_SETTINGS } from '@shared/settings'
+import { monthlyToHourly } from '@shared/overtime'
 import { toPlain } from '../utils/plain'
 import type { MonthlyOvertime, OvertimeSummary, StatsSettings } from '@shared/types'
 
@@ -24,7 +25,7 @@ const customTo = ref('')
 const hasCustom = computed(() => !!(customFrom.value && customTo.value))
 const summary = ref<OvertimeSummary>({ count: 0, workTotal: 0, total: 0, workday: 0, weekend: 0, holiday: 0 })
 const months = ref<MonthlyOvertime[]>([])
-const statsSettings = ref<StatsSettings>({ ...DEFAULT_STATS, multiplier: { ...DEFAULT_STATS.multiplier } })
+const statsSettings = ref<StatsSettings>({ ...DEFAULT_SETTINGS.stats, multiplier: { ...DEFAULT_SETTINGS.stats.multiplier } })
 
 /** 当前生效的范围参数 */
 const rangeArgs = computed<{ from?: string; to?: string }>(() => {
@@ -72,7 +73,7 @@ const totalPay = computed(() => payBreakdown.value.reduce((s, r) => s + r.pay, 0
 
 /** 月薪直接保存（失焦即存） */
 async function saveSalary(): Promise<void> {
-  await window.moolog.settings.saveStats(toPlain(statsSettings.value))
+  await window.moolog.settings.save('stats', toPlain(statsSettings.value))
   ElMessage.success('月薪已保存')
 }
 
@@ -91,7 +92,7 @@ function fmtMoney(n: number): string {
 }
 
 onMounted(async () => {
-  statsSettings.value = await window.moolog.settings.getStats()
+  statsSettings.value = await window.moolog.settings.get('stats')
   await load()
 })
 </script>
@@ -101,7 +102,7 @@ onMounted(async () => {
     <header class="page-head">
       <div>
         <div class="page-kicker">STATS · 你的时间都去哪了</div>
-        <h2>统计面板</h2>
+        <h2>加班统计</h2>
         <p class="page-desc">加班该拿多少钱，一目了然。</p>
       </div>
     </header>

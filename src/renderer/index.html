@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- CSP：渲染层不执行内联脚本；样式允许内联（Element Plus 运行时注入）；ws: 仅供开发模式 HMR -->
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws:"
+  >
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <title>MooLog 牛马日志</title>
 </head>

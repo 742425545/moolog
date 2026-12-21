@@ -6,6 +6,14 @@ directories:
 # better-sqlite3@13 的 prebuilds 为 N-API（ABI 稳定，Electron 直接可用），无需 node-gyp 重编；
 # 跳过 rebuild 也避免打包机必须装 Visual Studio Build Tools
 npmRebuild: false
+# Electron fuses：关闭「把安装包当 Node 运行」的入口（runAsNode / NODE_OPTIONS / 调试器参数），
+# 且只允许从 asar 加载应用并校验其完整性——防止本机其它程序借 MooLog.exe 执行任意脚本
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 files:
   - out/**
 # 图标等资源随包分发：BrowserWindow.icon 读 process.resourcesPath/resources/icon.png

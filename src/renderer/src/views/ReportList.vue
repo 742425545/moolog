@@ -1,14 +1,16 @@
 <script setup lang="ts">
 /**
- * 报表列表视图：四类报表复用（route.params.type 切换）。
+ * 报表列表视图：各类型报表复用（route.params.type 切换）。
  * 日报额外显示统计概览条与「日期类型」筛选列。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, Refresh, MagicStick, Download, EditPen, Delete } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, REPORT_TYPES, WEEK_CN, fmtHours, parseDate } from '../config/reports'
+import { summarize } from '@shared/text'
 import { LEGAL_MONTHLY_OVERTIME } from '@shared/overtime'
+import { DEFAULT_SETTINGS } from '@shared/settings'
 import AiGenerateDialog from '../components/AiGenerateDialog.vue'
 import TimelineList from '../components/TimelineList.vue'
 import SplitList from '../components/SplitList.vue'
@@ -33,7 +35,7 @@ const pageSize = ref(10)
 /** 双栏模式选中项 */
 const selectedId = ref<number | null>(null)
 /** 外观设置（列表风格 table/timeline/split） */
-const appearance = ref<AppearanceSettings>({ theme: 'green', layout: 'sidebar', listStyle: 'table' })
+const appearance = ref<AppearanceSettings>({ ...DEFAULT_SETTINGS.appearance })
 
 /* ---- 筛选状态 ---- */
 const keyword = ref('')
@@ -44,6 +46,13 @@ const toDate = ref('')
 
 /* ---- 统计概览（仅日报） ---- */
 const stats = ref({ count: 0, total: 0, workday: 0, weekendHoliday: 0 })
+/** 本月加班是否超过法定红线 */
+const overLine = computed(() => stats.value.total > LEGAL_MONTHLY_OVERTIME)
+
+/* ---- 响应式：窄窗口（≤1100）表格放不下「内容摘要」列，隐藏它保住标题列 ---- */
+const narrowQuery = window.matchMedia('(max-width: 1100px)')
+const isNarrow = ref(narrowQuery.matches)
+const onNarrowChange = (e: MediaQueryListEvent): void => { isNarrow.value = e.matches }
 
 /** 加载列表数据 */
 async function load(): Promise<void> {
@@ -94,11 +103,16 @@ function openCreate(): void {
 }
 async function onExport(r: Report): Promise<void> {
   const result = await window.moolog.exportWord(r.id)
-  if (result.ok) ElMessage.success(`已导出：${result.message}`)
-  else if (result.message !== '已取消') ElMessage.error(result.message)
+  if (result.ok) ElMessage.success(`已导出：${result.value}`)
+  else if (!result.canceled) ElMessage.error(result.error)
 }
 async function onDelete(r: Report): Promise<void> {
-  await ElMessageBox.confirm(`确定删除「${r.title}」吗？删除后不可恢复。`, '删除确认', { type: 'warning' })
+  // 确认框「取消」是 reject，必须就地接住，否则会被全局错误处理当成异常弹红字
+  try {
+    await ElMessageBox.confirm(`确定删除「${r.title}」吗？删除后不可恢复。`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
   await window.moolog.report.remove(r.id)
   ElMessage.success('删除成功')
   void load()
@@ -123,14 +137,16 @@ watch(type, () => {
   void loadStats()
 })
 onMounted(() => {
-  void window.moolog.settings.getAppearance().then((a) => (appearance.value = a))
+  narrowQuery.addEventListener('change', onNarrowChange)
+  void window.moolog.settings.get('appearance').then((a) => (appearance.value = a))
   void load()
   void loadStats()
 })
+onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
 </script>
 
 <template>
-  <div>
+  <div :class="{ 'is-daily': isDaily }">
     <header class="page-head">
       <div>
         <div class="page-kicker">{{ meta.kicker }}</div>
@@ -146,14 +162,13 @@ onMounted(() => {
     <!-- 统计概览条（仅日报） -->
     <div v-if="isDaily" class="stats-bar">
       <div class="stat-card"><div class="stat-ico">📄</div><div><div class="stat-val">{{ stats.count }}<small>篇</small></div><div class="stat-label">本月日报</div></div></div>
-      <div class="stat-card warn" :class="{ 'over-line': stats.total > LEGAL_MONTHLY_OVERTIME }">
+      <div class="stat-card warn" :class="{ 'over-line': overLine }">
         <div class="stat-ico">⏰</div>
         <div style="flex: 1; min-width: 0">
           <div class="stat-val">{{ fmtHours(stats.total) }}<small>h</small></div>
-          <div class="stat-label">
-            {{ stats.total > LEGAL_MONTHLY_OVERTIME
-              ? `本月加班已超红线 ${fmtHours(stats.total - LEGAL_MONTHLY_OVERTIME)}h`
-              : `本月加班 · 距 36h 红线还有 ${fmtHours(LEGAL_MONTHLY_OVERTIME - stats.total)}h` }}
+          <div class="stat-label">本月加班</div>
+          <div class="stat-sub" :class="{ over: overLine }">
+            {{ overLine ? `已超 36h 红线 ${fmtHours(stats.total - LEGAL_MONTHLY_OVERTIME)}h` : `距 36h 红线还有 ${fmtHours(LEGAL_MONTHLY_OVERTIME - stats.total)}h` }}
           </div>
           <div class="stat-progress"><i :style="{ width: Math.min(100, (stats.total / LEGAL_MONTHLY_OVERTIME) * 100) + '%' }" /></div>
         </div>
@@ -205,7 +220,8 @@ onMounted(() => {
     <template v-if="appearance.listStyle === 'table'">
     <el-card shadow="never" style="border-radius: 14px; overflow: visible">
       <el-table :data="items" v-loading="loading" style="width: 100%">
-        <el-table-column label="日期" width="168">
+        <!-- 列宽按默认窗口 1280 设计：日报页隐藏「更新时间」（与日期列重复），把宽度让给标题 -->
+        <el-table-column label="日期" width="140">
           <template #default="{ row }">
             <div style="font-size: 12.5px">
               {{ row.periodStart === row.periodEnd ? row.periodStart : `${row.periodStart.slice(5)} → ${row.periodEnd.slice(5)}` }}
@@ -213,14 +229,15 @@ onMounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="isDaily" label="日期类型" width="118">
+        <el-table-column v-if="isDaily" label="日期类型" width="112">
           <template #default="{ row }">
-            <span class="daytype-tag" :class="`daytype-${row.dayType}`"><span class="dot" />{{ DAY_TYPE_LABEL[row.dayType] }}</span>
+            <span class="daytype-tag" :class="`daytype-${row.dayType}`"><span class="dot" />{{ DAY_TYPE_LABEL[row.dayType as DayType] }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="标题" min-width="200" show-overflow-tooltip>
+        <el-table-column label="标题" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">
             <el-link :underline="false" style="font-weight: 600; color: var(--text)" @click="openEdit(row)">{{ row.title }}</el-link>
+            <span v-if="row.aiAssisted" class="ai-tag" title="初稿由 AI 辅助生成">✨ AI</span>
           </template>
         </el-table-column>
         <el-table-column v-if="isDaily" label="工时 / 加班" width="120">
@@ -230,12 +247,12 @@ onMounted(() => {
             <span v-else style="color: var(--text-muted); font-size: 11px; margin-left: 5px">无加班</span>
           </template>
         </el-table-column>
-        <el-table-column label="内容摘要" min-width="220" show-overflow-tooltip>
+        <el-table-column v-if="!isNarrow" label="内容摘要" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
-            <span style="color: var(--text-muted); font-size: 12px">{{ row.content.replace(/[#\-*\n]/g, ' ').trim().slice(0, 50) }}</span>
+            <span style="color: var(--text-muted); font-size: 12px">{{ summarize(row.content, 50) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="更新时间" width="140" prop="updatedAt" />
+        <el-table-column v-if="!isDaily" label="更新时间" width="150" prop="updatedAt" />
         <el-table-column label="操作" :width="isDaily ? 72 : 104" fixed="right" align="center">
           <template #default="{ row }">
             <div class="row-actions">

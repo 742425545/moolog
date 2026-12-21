@@ -1,20 +1,24 @@
 /**
- * MooLog 主进程入口：创建窗口、初始化数据库、注册 IPC。
+ * MooLog 主进程入口：进程异常日志、启动兼容开关、单实例锁、
+ * 创建窗口（安全加固）、初始化数据库（损坏自愈）、注册 IPC 与后台调度器。
  */
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, dialog, session, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import Database from 'better-sqlite3'
 import { migrate } from './db/report'
-import { getSettings } from './db/settings'
+import { getSetting } from './db/settings'
 import { registerIpc } from './ipc'
-import { DEFAULT_BACKUP, startBackupScheduler } from './services/data'
+import { startBackupScheduler } from './services/data'
 import { startReminderScheduler } from './services/reminder'
-import type { BackupSettings } from '@shared/types'
+import { readCompat } from './services/compat'
+import { installProcessErrorLogging, log } from './services/logger'
 
-// 部分 Windows 环境（无独显 / 远程桌面 / 受限账户）GPU 进程会崩溃导致白屏，
-// 禁用硬件加速改用软件渲染，保证窗口可靠显示（界面无重度动画，性能影响可忽略）。
-app.disableHardwareAcceleration()
+// 未捕获异常写日志（打包后出错也有迹可循；记录后不退出，保持应用可用）
+installProcessErrorLogging()
+
+// 界面兼容开关：仅白屏/花屏的受限环境改用软件渲染（默认走 GPU，滚动与大阴影渲染更流畅）
+if (readCompat().disableGpu) app.disableHardwareAcceleration()
 
 // Chromium 默认把缓存写到用户数据目录；若该目录不可写（如受限环境），进程会直接退出。
 // 追加参数把缓存指向临时目录，避免"拒绝访问"导致的启动失败。
@@ -24,7 +28,12 @@ if (process.platform === 'win32') {
   app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
 }
 
-/** 创建主窗口：1200×800 起步，最小尺寸保证表格布局不挤坏 */
+/** 只把 http(s) 链接交给系统浏览器；其它协议（file: / 各类自定义协议）一律忽略，防止被用来拉起本地程序 */
+function openExternalHttp(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+}
+
+/** 创建主窗口：1280×840 起步，最小尺寸保证表格布局不挤坏 */
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -37,17 +46,23 @@ function createWindow(): void {
     icon: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../..'), 'resources/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true, // preload 只用 contextBridge/ipcRenderer，无需 Node 能力
       contextIsolation: true
     }
   })
   // 去掉 Electron 默认的 File/Edit/View 菜单栏（桌面工具用不到，按 Alt 也不弹出）
   win.setMenu(null)
   win.on('ready-to-show', () => win.show())
-  // 外部链接交给系统浏览器，不在应用内打开
+  // 外部链接交给系统浏览器，不在应用内打开（新窗口与同窗口导航两条路都只放行 http(s)）
   win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    openExternalHttp(url)
     return { action: 'deny' }
+  })
+  // 同窗口导航同样拦下（Markdown 预览里的链接点击即此类）：导航会把 preload 一起带过去，
+  // 等于把 window.moolog 暴露给外部页面，必须阻止
+  win.webContents.on('will-navigate', (e, url) => {
+    e.preventDefault()
+    openExternalHttp(url)
   })
   // 开发模式走 dev server，生产加载打包产物
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -67,20 +82,88 @@ function initDatabase(): Database.Database {
   return db
 }
 
-app.whenReady().then(() => {
-  const db = initDatabase()
-  registerIpc(db)
-  // 通知归组到 MooLog（Windows 上系统通知依赖 AppUserModelId）
-  app.setAppUserModelId('com.moolog.app')
-  // 下班写日报提醒 + 每日自动备份（均为静默后台任务，失败不阻断启动）
-  startReminderScheduler(db)
-  startBackupScheduler(db, () => getSettings<BackupSettings>(db, 'backup', DEFAULT_BACKUP))
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
-})
+/**
+ * 数据库初始化兜底：文件损坏（如还原了错误文件）时，把坏文件改名隔离后用空库启动，
+ * 让应用始终能打开、用户始终能从「设置 → 数据与备份」还原；而不是无窗口无提示地起不来。
+ */
+function initDatabaseSafe(): Database.Database {
+  try {
+    return initDatabase()
+  } catch (err) {
+    log(`数据库初始化失败，隔离损坏文件：${(err as Error).stack ?? err}`)
+    const dir = app.getPath('userData')
+    const stamp = toDateStamp(new Date())
+    for (const suffix of ['', '-wal', '-shm']) {
+      const p = path.join(dir, `moolog.db${suffix}`)
+      if (fs.existsSync(p)) {
+        try {
+          fs.renameSync(p, path.join(dir, `moolog.db.broken-${stamp}${suffix}`))
+        } catch {
+          /* 改名失败只能继续尝试 */
+        }
+      }
+    }
+    try {
+      const db = initDatabase() // 空库重开
+      void dialog.showMessageBox({
+        type: 'warning',
+        title: 'MooLog',
+        message: '数据库文件损坏，已用空数据库启动',
+        detail: `原文件已保留为 ${path.join(dir, `moolog.db.broken-${stamp}`)}。\n如需恢复数据，请在「设置 → 数据与备份」从备份还原。`,
+        buttons: ['知道了']
+      })
+      return db
+    } catch (fatal) {
+      dialog.showMessageBoxSync({
+        type: 'error',
+        title: 'MooLog 无法启动',
+        message: '初始化数据库仍然失败',
+        detail: `${(fatal as Error).message}\n\n日志文件：${path.join(dir, 'moolog.log')}`
+      })
+      app.exit(1)
+      throw fatal // 不可达（上面已 exit），仅为满足返回类型
+    }
+  }
+}
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+/** 时间戳（坏库隔离文件名用）：YYYYMMDD-HHmmss */
+function toDateStamp(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+// 单实例锁：双开会跑两套调度器、还原备份时互锁数据库文件，一律聚焦已有窗口
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const [win] = BrowserWindow.getAllWindows()
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    }
+  })
+
+  app.whenReady().then(() => {
+    // 渲染层不需要任何系统权限（通知走主进程）：权限请求与权限检查一律拒绝
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    session.defaultSession.setPermissionCheckHandler(() => false)
+    const db = initDatabaseSafe()
+    registerIpc(db)
+    // 通知归组到 MooLog（Windows 上系统通知依赖 AppUserModelId）
+    app.setAppUserModelId('com.moolog.app')
+    // 下班写日报提醒 + 每日自动备份（均为静默后台任务，失败不阻断启动）
+    startReminderScheduler(db)
+    startBackupScheduler(db, () => getSetting(db, 'backup'))
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

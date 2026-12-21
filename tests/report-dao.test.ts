@@ -66,7 +66,7 @@ describe('报表 DAO', () => {
 
   it('关键词同时匹配标题与正文', () => {
     saveReport(db, daily({ title: '订单联调' }))
-    saveReport(db, daily({ title: '别的', content: '包含订单中心的正文' }))
+    saveReport(db, daily({ title: '别的', content: '包含订单中心的正文', periodStart: '2026-12-11', periodEnd: '2026-12-11' }))
     expect(listReports(db, { type: 'daily', keyword: '订单', page: 1, pageSize: 10 }).total).toBe(2)
     expect(listReports(db, { type: 'daily', keyword: '不存在', page: 1, pageSize: 10 }).total).toBe(0)
   })
@@ -133,5 +133,78 @@ describe('报表 DAO', () => {
     const months = overtimeByMonth(db)
     expect(months.map((m) => m.ym)).toEqual(['2026-11', '2026-12'])
     expect(months[1]).toEqual({ ym: '2026-12', workday: 3, weekend: 0, holiday: 0 })
+  })
+
+  it('分页参数兜底：非法页码 / 超大每页被收敛到安全范围', () => {
+    for (let i = 1; i <= 12; i++) {
+      saveReport(db, daily({ periodStart: `2026-12-${String(i).padStart(2, '0')}`, periodEnd: `2026-12-${String(i).padStart(2, '0')}` }))
+    }
+    // page=0 / 负数按第 1 页处理
+    expect(listReports(db, { type: 'daily', page: 0, pageSize: 5 }).items).toHaveLength(5)
+    expect(listReports(db, { type: 'daily', page: -3, pageSize: 5 }).items[0].periodStart).toBe('2026-12-12')
+    // pageSize 超过 200 上限、NaN 回退 10
+    expect(listReports(db, { type: 'daily', page: 1, pageSize: 100000 }).items).toHaveLength(12)
+    expect(listReports(db, { type: 'daily', page: 1, pageSize: Number.NaN }).items).toHaveLength(10)
+  })
+
+  it('关键词中的 % 与 _ 按字面匹配（转义通配符）', () => {
+    saveReport(db, daily({ title: '100%完成' }))
+    saveReport(db, daily({ title: 'A_B', periodStart: '2026-12-11', periodEnd: '2026-12-11' }))
+    saveReport(db, daily({ title: '普通标题', periodStart: '2026-12-12', periodEnd: '2026-12-12' }))
+    expect(listReports(db, { type: 'daily', keyword: '100%', page: 1, pageSize: 10 }).total).toBe(1)
+    expect(listReports(db, { type: 'daily', keyword: 'A_B', page: 1, pageSize: 10 }).total).toBe(1)
+    // 单独的 % 不再当作「匹配任意」的通配符
+    expect(listReports(db, { type: 'daily', keyword: '%', page: 1, pageSize: 10 }).total).toBe(1)
+    expect(listReports(db, { type: 'daily', keyword: '_', page: 1, pageSize: 10 }).total).toBe(1)
+  })
+
+  it('日报同日唯一约束：同一天第二篇保存报错', () => {
+    saveReport(db, daily())
+    expect(() => saveReport(db, daily({ title: '同日第二篇' }))).toThrow()
+    // 其他日期不受影响
+    expect(saveReport(db, daily({ periodStart: '2026-12-11', periodEnd: '2026-12-11' })).id).toBeGreaterThan(0)
+    // 非日报同日不限制
+    expect(saveReport(db, daily({ type: 'weekly', periodStart: '2026-12-10', periodEnd: '2026-12-16' })).id).toBeGreaterThan(0)
+  })
+
+  it('老库存在同日重复日报时，迁移跳过唯一索引（不炸）', () => {
+    // 模拟 v0.2 老库结构（无唯一索引），并预置同日重复数据
+    db.exec('DROP TABLE report')
+    db.exec(`CREATE TABLE report (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '', period_start TEXT NOT NULL, period_end TEXT NOT NULL,
+      day_type TEXT NOT NULL DEFAULT 'workday', overtime_hours REAL NOT NULL DEFAULT 0,
+      work_hours REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+    const ins = db.prepare(`INSERT INTO report (type,title,period_start,period_end,created_at,updated_at)
+                            VALUES ('daily','重复一','2026-12-10','2026-12-10','x','x')`)
+    ins.run()
+    ins.run()
+    expect(() => migrate(db)).not.toThrow()
+    // 无索引约束时查询仍正常
+    expect(listReports(db, { type: 'daily', page: 1, pageSize: 10 }).total).toBe(2)
+  })
+
+  it('AI 辅助标记：保存与回读一致，老库补列后默认 false', () => {
+    const r = saveReport(db, daily({ title: 'AI 初稿', aiAssisted: true }))
+    expect(r.aiAssisted).toBe(true)
+    expect(getReport(db, r.id)?.aiAssisted).toBe(true)
+    // 不带标记的保存为 false
+    const plain = saveReport(db, daily({ periodStart: '2026-12-11', periodEnd: '2026-12-11' }))
+    expect(plain.aiAssisted).toBe(false)
+    // 更新可翻转标记（日期保持不变，避免撞同日唯一约束）
+    expect(saveReport(db, { ...daily({ periodStart: '2026-12-11', periodEnd: '2026-12-11' }), id: plain.id, aiAssisted: true }).aiAssisted).toBe(true)
+
+    // v0.3 老库（无 ai_assisted 列）迁移补列，老数据默认 false
+    db.exec('DROP TABLE report')
+    db.exec(`CREATE TABLE report (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '', period_start TEXT NOT NULL, period_end TEXT NOT NULL,
+      day_type TEXT NOT NULL DEFAULT 'workday', overtime_hours REAL NOT NULL DEFAULT 0,
+      work_hours REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+    db.prepare(`INSERT INTO report (type,title,period_start,period_end,created_at,updated_at)
+                VALUES ('daily','旧数据','2026-12-10','2026-12-10','x','x')`).run()
+    migrate(db)
+    expect(listReports(db, { type: 'daily', keyword: '旧数据', page: 1, pageSize: 10 }).items[0].aiAssisted).toBe(false)
+    expect(saveReport(db, daily({ aiAssisted: true, periodStart: '2026-12-12', periodEnd: '2026-12-12' })).aiAssisted).toBe(true)
   })
 })

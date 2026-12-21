@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 import { Delete, Download } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, WEEK_CN, parseDate, REPORT_TYPES } from '../config/reports'
+import { summarize } from '@shared/text'
 import type { Report } from '@shared/types'
 
 const props = defineProps<{ items: Report[]; type: string }>()
@@ -15,8 +16,9 @@ const groups = computed(() => {
   const map = new Map<string, Report[]>()
   for (const r of props.items) {
     const ym = r.periodStart.slice(0, 7)
-    if (!map.has(ym)) map.set(ym, [])
-    map.get(ym).push(r)
+    const list = map.get(ym)
+    if (list) list.push(r)
+    else map.set(ym, [r])
   }
   return [...map.entries()]
 })
@@ -38,11 +40,12 @@ const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report
         <div class="tl-card" tabindex="0" role="button" @click="emit('open', r)" @keydown.enter="emit('open', r)">
           <div class="tl-card-head">
             <span class="tl-title">{{ r.title }}</span>
+            <span v-if="r.aiAssisted" class="ai-tag" title="初稿由 AI 辅助生成">✨ AI</span>
             <span v-if="isDaily" class="daytype-tag" :class="`daytype-${r.dayType}`"><span class="dot" />{{ DAY_TYPE_LABEL[r.dayType] }}</span>
             <span v-if="isDaily && r.workHours > 0" style="font-size: 11.5px; color: var(--text-muted)">{{ r.workHours }}h</span>
             <span v-if="r.overtimeHours > 0" class="ot-badge">+{{ r.overtimeHours }}h</span>
           </div>
-          <p class="tl-summary">{{ r.content.replace(/[#\-*\n]/g, ' ').trim().slice(0, 80) }}</p>
+          <p class="tl-summary">{{ summarize(r.content, 80) }}</p>
           <div class="tl-meta">
             <span>更新于 {{ r.updatedAt }}</span>
             <span class="tl-actions row-actions">

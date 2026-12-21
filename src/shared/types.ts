@@ -6,7 +6,7 @@
 
 /**
  * 报表类型：新增类型时在此扩展，并同步前端 REPORT_TYPES 配置。
- * custom = 自定义总结：区间与名称均由用户指定（述职、专项复盘等非固定周期场景）。
+ * custom = 专题总结：围绕一个主题（述职、专项复盘、转正等），区间与名称均由用户指定。
  */
 export type ReportType = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'halfYearly' | 'yearly' | 'custom'
 
@@ -36,6 +36,8 @@ export interface Report {
   workHours: number
   /** 当日加班时长（小时，0.5 步进；仅日报有意义，>0 即视为有加班） */
   overtimeHours: number
+  /** 初稿是否由 AI 辅助生成（工作留痕的透明度标记，编辑沿用原值） */
+  aiAssisted: boolean
   /** 创建时间 YYYY-MM-DD HH:mm */
   createdAt: string
   /** 最后更新时间 YYYY-MM-DD HH:mm */
@@ -59,6 +61,8 @@ export interface ReportSaveRequest {
   workHours: number
   /** 仅日报；不加班传 0 */
   overtimeHours: number
+  /** AI 辅助标记：AI「采用并编辑」的新稿为 true；编辑已有记录沿用原值 */
+  aiAssisted?: boolean
 }
 
 /** 列表分页查询入参（字段均可选联动，全部条件为 AND） */
@@ -91,6 +95,8 @@ export interface PageResult<T> {
 export interface AiGenerateRequest {
   /** 目标报表类型（weekly / monthly / quarterly） */
   type: ReportType
+  /** 专题总结的名称/用途（述职、专项复盘等；拼入系统提示，决定结构、语气与侧重） */
+  title?: string
   /** 素材日报时间范围起点（含） */
   fromDate: string
   /** 素材日报时间范围终点（含） */
@@ -111,6 +117,8 @@ export interface AiStreamEvent {
   text?: string
   /** kind=error 时的错误说明 */
   message?: string
+  /** kind=done 时的附加提示（如输出被模型长度上限截断） */
+  notice?: string
 }
 
 /** AI 接口协议：openai=OpenAI 兼容（行业事实标准）/ anthropic=Claude 官方 / gemini=Google 官方 */
@@ -150,13 +158,13 @@ export interface PromptSettings {
  * （依据：劳社部发〔2008〕3 号，月计薪天数 21.75）
  */
 export interface StatsSettings {
-  /** 月薪（元），0 表示未设置（统计面板不显示折算金额） */
+  /** 月薪（元），0 表示未设置（加班统计页不显示折算金额） */
   monthlySalary: number
   /** 各日期类型的加班倍率（对齐劳动合同法第四十四条，可按需调整） */
   multiplier: { workday: number; weekend: number; holiday: number }
 }
 
-/** 加班汇总（按日期类型分桶，用于统计面板顶部卡片） */
+/** 加班汇总（按日期类型分桶，用于加班统计页顶部卡片） */
 export interface OvertimeSummary {
   /** 时间段内日报篇数 */
   count: number
@@ -204,5 +212,30 @@ export interface BackupSettings {
   time: string
 }
 
-/** 设置键的联合类型 */
-export type SettingsKey = 'ai' | 'appearance' | 'prompt' | 'stats' | 'reminder' | 'dailyTemplate' | 'backup'
+/** 节假日与调休设置（settings 表 key='holidayCalendar' 的 JSON 值）：每行一个 YYYY-MM-DD，# 后为备注 */
+export interface HolidayCalendarSettings {
+  /** 法定节假日日期（识别为 holiday，3 倍加班口径） */
+  holidays: string
+  /** 调休补班日（本是周末但需上班，识别为 workday） */
+  workdays: string
+}
+
+/**
+ * IPC 通用结果协议：带对话框 / IO 的通道统一使用。
+ * ok=false 时 error 为可直读给用户的中文文案；canceled=true 表示用户主动取消（不弹错误）。
+ */
+export type IpcResult<T = void> = { ok: true; value: T } | { ok: false; error: string; canceled: boolean }
+
+/** 自动备份运行状态（settings 表 key='backupStatus'，主进程写入，设置页展示） */
+export interface BackupStatus {
+  /** 最近一次自动备份时间 YYYY-MM-DD HH:mm；空串表示尚未备份过 */
+  lastAt: string
+  /** 最近一次失败原因；空串表示成功 */
+  lastError: string
+}
+
+/** 启动兼容开关（userData/compat.json，主进程启动早期读取；改动需重启生效） */
+export interface CompatSettings {
+  /** 界面白屏 / 花屏的受限环境改为软件渲染（禁用 GPU 硬件加速） */
+  disableGpu: boolean
+}

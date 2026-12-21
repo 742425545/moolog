@@ -4,15 +4,19 @@
  */
 import type { DayType, ReportType } from './types'
 
-/** 报表类型中文名 */
+/**
+ * 报表类型中文名（菜单 / 页面标题 / 按钮文案 / 生成文档的标题 / 导出目录名共用）。
+ * 周期类统一用「X报」：日报、周报、月报、季报、半年报、年报——读起来成一组；
+ * 专题总结不属周期（述职 / 专项复盘 / 转正等自定区间），故不带「报」以示区分。
+ */
 export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
   daily: '日报',
   weekly: '周报',
-  monthly: '月度总结',
-  quarterly: '季度总结',
-  halfYearly: '半年总结',
-  yearly: '年度总结',
-  custom: '自定义总结'
+  monthly: '月报',
+  quarterly: '季报',
+  halfYearly: '半年报',
+  yearly: '年报',
+  custom: '专题总结'
 }
 
 /**

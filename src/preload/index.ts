@@ -1,56 +1,53 @@
 /**
  * preload 桥接：以 contextBridge 暴露类型化的 window.moolog API。
- * 渲染进程只能通过此白名单访问主进程能力（contextIsolation 开启）。
+ * 渲染进程只能通过此白名单访问主进程能力（contextIsolation 开启、沙箱 preload）。
+ * 实现以 shared/api.ts 的 MoologApi 契约为准（satisfies 编译期校验，防两边漂移）。
  */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { MoologApi } from '@shared/api'
+import type { SettingsKey, SettingsMap } from '@shared/settings'
 import type {
   AiGenerateRequest,
-  AiSettings,
-  AppearanceSettings,
   AiStreamEvent,
-  BackupSettings,
-  DailyTemplateSettings,
+  BackupStatus,
+  CompatSettings,
+  IpcResult,
   MonthlyOvertime,
   OvertimeSummary,
-  PromptSettings,
-  ReminderSettings,
   Report,
   ReportListQuery,
   ReportSaveRequest,
-  StatsSettings
+  AiSettings
 } from '@shared/types'
 
 const api = {
-  /** 报表 CRUD（入出参见 shared/types.ts 实体定义） */
+  /** 报表 CRUD（出入参见 shared/types.ts 实体定义） */
   report: {
     list: (q: ReportListQuery) => ipcRenderer.invoke('report:list', q) as Promise<{ total: number; items: Report[] }>,
     get: (id: number) => ipcRenderer.invoke('report:get', id) as Promise<Report | null>,
-    save: (req: ReportSaveRequest) => ipcRenderer.invoke('report:save', req) as Promise<Report>,
+    save: (req: ReportSaveRequest) => ipcRenderer.invoke('report:save', req) as Promise<IpcResult<Report>>,
     remove: (id: number) => ipcRenderer.invoke('report:delete', id) as Promise<boolean>,
     /** 月度加班统计（统计概览条） */
     overtimeStats: (yearMonth: string) =>
       ipcRenderer.invoke('report:overtime-stats', yearMonth) as Promise<{ count: number; total: number; workday: number; weekendHoliday: number }>
   },
-  /** 设置读写 */
+  /** 设置读写（按 key 泛型取值，主进程自动补默认值） */
   settings: {
-    getAi: () => ipcRenderer.invoke('settings:getAi') as Promise<AiSettings>,
-    saveAi: (v: AiSettings) => ipcRenderer.invoke('settings:saveAi', v) as Promise<void>,
-    getAppearance: () => ipcRenderer.invoke('settings:getAppearance') as Promise<AppearanceSettings>,
-    saveAppearance: (v: AppearanceSettings) => ipcRenderer.invoke('settings:saveAppearance', v) as Promise<void>,
-    getPrompt: () => ipcRenderer.invoke('settings:getPrompt') as Promise<PromptSettings>,
-    savePrompt: (v: PromptSettings) => ipcRenderer.invoke('settings:savePrompt', v) as Promise<void>,
-    getStats: () => ipcRenderer.invoke('settings:getStats') as Promise<StatsSettings>,
-    saveStats: (v: StatsSettings) => ipcRenderer.invoke('settings:saveStats', v) as Promise<void>,
-    getReminder: () => ipcRenderer.invoke('settings:getReminder') as Promise<ReminderSettings>,
-    saveReminder: (v: ReminderSettings) => ipcRenderer.invoke('settings:saveReminder', v) as Promise<void>,
-    getDailyTemplate: () => ipcRenderer.invoke('settings:getDailyTemplate') as Promise<DailyTemplateSettings>,
-    saveDailyTemplate: (v: DailyTemplateSettings) => ipcRenderer.invoke('settings:saveDailyTemplate', v) as Promise<void>,
-    getBackup: () => ipcRenderer.invoke('settings:getBackup') as Promise<BackupSettings>,
-    saveBackup: (v: BackupSettings) => ipcRenderer.invoke('settings:saveBackup', v) as Promise<void>,
-    testAi: (v: AiSettings) => ipcRenderer.invoke('settings:testAi', v) as Promise<{ ok: boolean; message: string }>,
-    dataPath: () => ipcRenderer.invoke('app:dataPath') as Promise<string>
+    get: <K extends SettingsKey>(key: K) => ipcRenderer.invoke('settings:get', key) as Promise<SettingsMap[K]>,
+    save: <K extends SettingsKey>(key: K, value: SettingsMap[K]) =>
+      ipcRenderer.invoke('settings:save', key, value) as Promise<void>,
+    /** 测试 AI 连接（用表单当前值，不落库） */
+    testAi: (v: AiSettings) => ipcRenderer.invoke('settings:testAi', v) as Promise<{ ok: boolean; message: string }>
   },
-  /** 统计面板 */
+  /** 应用级信息 */
+  app: {
+    /** 数据目录（SQLite 所在） */
+    dataPath: () => ipcRenderer.invoke('app:dataPath') as Promise<string>,
+    /** 启动兼容开关（需重启生效） */
+    compat: () => ipcRenderer.invoke('app:compat') as Promise<CompatSettings>,
+    setCompat: (v: CompatSettings) => ipcRenderer.invoke('app:setCompat', v) as Promise<void>
+  },
+  /** 加班统计 */
   stats: {
     /** 加班汇总（from/to 可省略表示全部，含边界） */
     summary: (from?: string, to?: string) => ipcRenderer.invoke('stats:summary', from, to) as Promise<OvertimeSummary>,
@@ -58,14 +55,16 @@ const api = {
   },
   /** 数据与备份 */
   data: {
-    backup: () => ipcRenderer.invoke('data:backup') as Promise<{ ok: boolean; message: string }>,
-    exportMd: () => ipcRenderer.invoke('data:exportMd') as Promise<{ ok: boolean; message: string }>,
+    backup: () => ipcRenderer.invoke('data:backup') as Promise<IpcResult<string>>,
+    exportMd: () => ipcRenderer.invoke('data:exportMd') as Promise<IpcResult<string>>,
     /** 弹原生目录选择框选自动备份目录（默认打开当前配置目录）；取消返回空串 */
     pickBackupDir: () => ipcRenderer.invoke('data:pickBackupDir') as Promise<string>,
     /** 从备份文件还原：覆盖当前数据并自动重启 */
-    restoreBackup: () => ipcRenderer.invoke('data:restoreBackup') as Promise<{ ok: boolean; message: string }>
+    restoreBackup: () => ipcRenderer.invoke('data:restoreBackup') as Promise<IpcResult<string>>,
+    /** 自动备份最近一次运行状态（设置页展示） */
+    backupStatus: () => ipcRenderer.invoke('data:backupStatus') as Promise<BackupStatus>
   },
-  /** AI 生成：返回 requestId，增量文本经 onAiStream 订阅 */
+  /** AI 生成：返回 requestId，增量文本经 onStream 订阅 */
   ai: {
     generate: (req: AiGenerateRequest) => ipcRenderer.invoke('ai:generate', req) as Promise<string>,
     cancel: (requestId: string) => ipcRenderer.invoke('ai:cancel', requestId) as Promise<void>,
@@ -76,8 +75,7 @@ const api = {
     }
   },
   /** 导出 Word：弹系统保存框后生成 .docx */
-  exportWord: (reportId: number) => ipcRenderer.invoke('export:word', reportId) as Promise<{ ok: boolean; message: string }>
-}
+  exportWord: (reportId: number) => ipcRenderer.invoke('export:word', reportId) as Promise<IpcResult<string>>
+} satisfies MoologApi
 
 contextBridge.exposeInMainWorld('moolog', api)
-export type MoologApi = typeof api

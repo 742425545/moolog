@@ -39,6 +39,18 @@ export function migrate(db: DatabaseType): void {
   if (!cols.find((c) => c.name === 'work_hours')) {
     db.exec('ALTER TABLE report ADD COLUMN work_hours REAL NOT NULL DEFAULT 0')
   }
+  // v0.4：AI 辅助初稿标记列（老库自动补列，默认 0 = 纯手写）
+  if (!cols.find((c) => c.name === 'ai_assisted')) {
+    db.exec('ALTER TABLE report ADD COLUMN ai_assisted INTEGER NOT NULL DEFAULT 0')
+  }
+  // v0.3：日报「一天一篇」唯一约束（「写日报」入口与加班统计都以同日唯一为前提）。
+  // 老库已有同日重复时跳过建索引（避免迁移失败），待用户自行清理后再补上。
+  const dup = db
+    .prepare(`SELECT COUNT(*) AS c FROM (SELECT period_start FROM report WHERE type = 'daily' GROUP BY period_start HAVING COUNT(*) > 1)`)
+    .get() as { c: number }
+  if (dup.c === 0) {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_report_daily_date ON report(period_start) WHERE type = 'daily'`)
+  }
 }
 
 /** 行值 → 数字（老库迁移前的 NULL/缺列视为 0，含义为「未记录」） */
@@ -58,6 +70,7 @@ function rowToReport(r: Record<string, unknown>): Report {
     dayType: r.day_type as DayType,
     workHours: toNum(r.work_hours),
     overtimeHours: toNum(r.overtime_hours),
+    aiAssisted: r.ai_assisted === 1,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string
   }
@@ -76,14 +89,18 @@ export function nowStr(): string {
  */
 export function listReports(db: DatabaseType, q: ReportListQuery): PageResult<Report> {
   const where: string[] = ['type = @type']
-  if (q.keyword) where.push('(title LIKE @kw OR content LIKE @kw)')
+  // ESCAPE '\' + 转义：关键词中的 % / _ / \ 按字面匹配，不被当作通配符
+  if (q.keyword) where.push(`(title LIKE @kw ESCAPE '\\' OR content LIKE @kw ESCAPE '\\')`)
   if (q.dayType) where.push('day_type = @dayType')
   if (q.fromDate) where.push('period_start >= @fromDate')
   if (q.toDate) where.push('period_start <= @toDate')
   const whereSql = where.join(' AND ')
+  // 分页参数兜底（IPC 边界）：页码至少 1，每页 1~200 条
+  const page = Math.max(1, Math.floor(q.page) || 1)
+  const pageSize = Math.min(200, Math.max(1, Math.floor(q.pageSize) || 10))
   const params = {
     type: q.type,
-    kw: `%${q.keyword}%`,
+    kw: `%${(q.keyword ?? '').replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
     dayType: q.dayType,
     fromDate: q.fromDate,
     toDate: q.toDate
@@ -91,7 +108,7 @@ export function listReports(db: DatabaseType, q: ReportListQuery): PageResult<Re
   const total = (db.prepare(`SELECT COUNT(*) AS c FROM report WHERE ${whereSql}`).get(params) as { c: number }).c
   const rows = db
     .prepare(`SELECT * FROM report WHERE ${whereSql} ORDER BY period_start DESC, id DESC LIMIT @limit OFFSET @offset`)
-    .all({ ...params, limit: q.pageSize, offset: (q.page - 1) * q.pageSize })
+    .all({ ...params, limit: pageSize, offset: (page - 1) * pageSize })
   return { total, items: (rows as Record<string, unknown>[]).map(rowToReport) }
 }
 
@@ -104,18 +121,19 @@ export function getReport(db: DatabaseType, id: number): Report | null {
 /** 保存（含 id 更新，不含 id 新建），返回保存后的完整实体 */
 export function saveReport(db: DatabaseType, req: ReportSaveRequest): Report {
   const now = nowStr()
+  const aiAssisted = req.aiAssisted ? 1 : 0
   if (req.id != null) {
     const r = db
       .prepare(`UPDATE report SET title=@title, content=@content, period_start=@periodStart, period_end=@periodEnd,
-                day_type=@dayType, work_hours=@workHours, overtime_hours=@overtimeHours, updated_at=@now WHERE id=@id`)
-      .run({ ...req, now })
+                day_type=@dayType, work_hours=@workHours, overtime_hours=@overtimeHours, ai_assisted=@aiAssisted, updated_at=@now WHERE id=@id`)
+      .run({ ...req, aiAssisted, now })
     if (r.changes === 0) throw new Error(`更新的报表不存在：id=${req.id}`)
     return getReport(db, req.id)!
   }
   const r = db
-    .prepare(`INSERT INTO report (type,title,content,period_start,period_end,day_type,work_hours,overtime_hours,created_at,updated_at)
-              VALUES (@type,@title,@content,@periodStart,@periodEnd,@dayType,@workHours,@overtimeHours,@now,@now)`)
-    .run({ ...req, now })
+    .prepare(`INSERT INTO report (type,title,content,period_start,period_end,day_type,work_hours,overtime_hours,ai_assisted,created_at,updated_at)
+              VALUES (@type,@title,@content,@periodStart,@periodEnd,@dayType,@workHours,@overtimeHours,@aiAssisted,@now,@now)`)
+    .run({ ...req, aiAssisted, now })
   return getReport(db, Number(r.lastInsertRowid))!
 }
 
@@ -164,7 +182,7 @@ export function monthlyOvertimeStats(
 }
 
 /**
- * 加班汇总（统计面板用）：可选时间范围内日报篇数与按日期类型分桶的加班合计。
+ * 加班汇总（加班统计页用）：可选时间范围内日报篇数与按日期类型分桶的加班合计。
  * from/to 均含边界；不传则统计全部。
  */
 export function overtimeSummary(db: DatabaseType, from?: string, to?: string): OvertimeSummary {
@@ -181,7 +199,7 @@ export function overtimeSummary(db: DatabaseType, from?: string, to?: string): O
   return s
 }
 
-/** 按月加班明细（统计面板柱状图与明细表用）：月份升序 */
+/** 按月加班明细（加班统计页柱状图与明细表用）：月份升序 */
 export function overtimeByMonth(db: DatabaseType, from?: string, to?: string): MonthlyOvertime[] {
   const rows = db
     .prepare(`SELECT substr(period_start, 1, 7) AS ym, day_type, SUM(overtime_hours) AS hours FROM report

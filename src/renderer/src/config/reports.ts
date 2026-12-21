@@ -21,20 +21,18 @@ export interface ReportTypeMeta {
   desc: string
   /** 是否提供「AI 生成」入口 */
   ai: boolean
-  /** 是否显示日期类型与加班字段（仅日报） */
-  hasDayType: boolean
   /** 页头英文 kicker */
   kicker: string
 }
 
 export const REPORT_TYPES: Record<ReportType, ReportTypeMeta> = {
-  daily: { label: '日报', desc: '记录每天的工作内容、日期类型与加班时长；粘贴素材即可 AI 帮写', ai: true, hasDayType: true, kicker: 'WORK ARCHIVE · 工作留痕' },
-  weekly: { label: '周报', desc: '汇总一周日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
-  monthly: { label: '月度总结', desc: '汇总当月日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
-  quarterly: { label: '季度总结', desc: '汇总季度日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
-  halfYearly: { label: '半年总结', desc: '汇总半年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
-  yearly: { label: '年度总结', desc: '汇总全年日报，可一键 AI 生成初稿', ai: true, hasDayType: false, kicker: 'REVIEW & GROW · 复盘成长' },
-  custom: { label: '自定义总结', desc: '任意区间的总结：述职材料、专项复盘、转正总结……区间与名称都由你定', ai: true, hasDayType: false, kicker: 'YOUR OWN · 不设周期' }
+  daily: { label: '日报', desc: '记录每天的工作内容、日期类型与加班时长；粘贴素材即可 AI 帮写', ai: true, kicker: 'WORK ARCHIVE · 工作留痕' },
+  weekly: { label: '周报', desc: '汇总一周日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
+  monthly: { label: '月报', desc: '汇总当月日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
+  quarterly: { label: '季报', desc: '汇总季度日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
+  halfYearly: { label: '半年报', desc: '汇总半年日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
+  yearly: { label: '年报', desc: '汇总全年日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
+  custom: { label: '专题总结', desc: '围绕一个主题的总结：述职材料、专项复盘、转正总结……区间与名称都由你定', ai: true, kicker: 'YOUR OWN · 不设周期' }
 }
 
 /** 工具：日期格式化与解析 */
@@ -44,19 +42,9 @@ export const parseDate = (s: string): Date => new Date(s + 'T00:00:00')
 export const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六']
 
 /**
- * 日期类型智能默认：周一~五 → 工作日；周六/日 → 休息日。
- * 法定节假日与调休补班按产品决策由用户手动选择（不内置节假日数据，避免过期错误）。
+ * 日期类型智能默认已迁移至 @shared/holiday 的 resolveDayType：
+ * 在周末规则之上叠加用户维护的「法定节假日 / 调休补班」日历（设置 → 日报习惯）。
  */
-export function smartDayType(dateStr: string): DayType {
-  const day = parseDate(dateStr).getDay()
-  return day === 0 || day === 6 ? 'weekend' : 'workday'
-}
-
-/** 判断日期字符串是否为周六/日（用于提示文案） */
-export function isWeekend(dateStr: string): boolean {
-  const day = parseDate(dateStr).getDay()
-  return day === 0 || day === 6
-}
 
 /** 日报模板占位符替换：{{date}} = 日期（YYYY-MM-DD）、{{week}} = 周几（如 周五）；无占位符原样返回 */
 export function applyDailyTemplate(tpl: string, dateStr: string): string {
@@ -101,7 +89,7 @@ export function quickPeriods(type: ReportType): Array<{ label: string; from: str
   }
   // halfYearly / yearly / custom
   if (type === 'custom') {
-    // 自定义总结没有固定周期，给几个常用区间做起点，用户可任意改
+    // 专题总结没有固定周期，给几个常用区间做起点，用户可任意改
     const monday = new Date(now)
     monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))
     const monthFirst = new Date(now.getFullYear(), now.getMonth(), 1)
@@ -141,7 +129,7 @@ export function quickPeriods(type: ReportType): Array<{ label: string; from: str
 }
 
 /**
- * 统计面板时间范围快捷项：本月 / 上月 / 本季度 / 今年 / 全部。
+ * 加班统计页的时间范围快捷项：本月 / 上月 / 本季度 / 今年 / 全部。
  */
 export function statsRanges(): Array<{ label: string; from?: string; to?: string }> {
   const now = new Date()

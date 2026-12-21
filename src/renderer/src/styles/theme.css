@@ -1,21 +1,27 @@
 /* =====================================================================
  * MooLog 主题：与 HTML 原型一致的品牌视觉（草原放牛为默认）
- * 1) 四套主题的 CSS 变量表（body[data-theme] 切换）
+ * 1) 四套主题的 CSS 变量表：默认值写在 :root（首帧即正确主题，不闪错色），
+ *    其余主题用 :root[data-theme] 覆盖——必须挂在根元素上：下方 Element Plus 桥接变量
+ *    以及 Element Plus 自身的派生变量都在 :root 声明并「就地解析」，主题若挂在 body 上，
+ *    根元素解析时用到的永远是默认主题的值（按钮、输入框就不会跟着换主题）
  * 2) Element Plus 变量桥接（EP 组件自动跟随主题）
  * 3) 品牌布局样式（深林绿侧栏、杂志式页头、统计卡等）
  * ===================================================================== */
 
 :root {
-  --primary: #2563EB;        --primary-hover: #1D4ED8;
-  --primary-tint: #EFF6FF;   --primary-tint-2: #DBEAFE;
-  --success: #16A34A;        --warning: #B45309;      --danger: #DC2626;
-  --bg: #F5F7FA;             --card: #FFFFFF;
-  --border: #E4E7ED;         --border-light: #EBEEF5;
-  --text: #1F2329;           --text-secondary: #475569; --text-muted: #8A919F;
-  --sidebar-bg: #0E1B33;     --sidebar-text: #C7D3E8;  --sidebar-muted: #7C8BA6; --sidebar-border: #1B2A47;
-  --thead-bg: #FAFBFC;       --row-hover: #F8FAFF;
-  --logo-1: #2563EB;         --logo-2: #60A5FA;
+  --primary: #1E7F4F;        --primary-hover: #166A41;
+  --primary-tint: #E2F3E8;   --primary-tint-2: #C5E7D2;
+  --success: #1E7F4F;        --warning: #B45309;      --danger: #B91C1C;
+  --bg: #F0F6EF;             --card: #FFFFFF;
+  --border: #D8E6D6;         --border-light: #E4EFE2;
+  --text: #1E2B21;           --text-secondary: #4C5F4F; --text-muted: #7E937F;
+  --sidebar-bg: #122A1D;     --sidebar-text: #CFE3D4;  --sidebar-muted: #7FA08C; --sidebar-border: #1D3A2A;
+  --thead-bg: #F2F8F1;       --row-hover: #F0F8EF;
+  --logo-1: #16A34A;         --logo-2: #65A30D;
   --dot-weekend: #D97706;    --dot-holiday: #DC2626;
+  /* 语义色：加班 / 休息日类标签（警示）、节假日类标签（危险）、红线进度条 */
+  --warn-fg: #B45309;        --warn-bg: #FDF0D9;      --warn-border: #F8E2B8;   --warn-bar: #D97706;
+  --danger-fg: #991B1B;      --danger-bg: #F9E7E0;    --danger-border: #F2C9BC;
   --radius: 10px;
   --shadow-card: 0 4px 20px rgba(16, 24, 40, .035);
   --shadow-pop: 0 10px 28px rgba(16, 24, 40, .14), 0 4px 10px rgba(16, 24, 40, .08);
@@ -43,16 +49,35 @@
   --el-border-color: var(--border);
   --el-border-color-light: var(--border-light);
   --el-border-color-lighter: var(--border-light);
+  --el-fill-color: var(--border-light);
   --el-fill-color-light: var(--thead-bg);
+  --el-fill-color-lighter: var(--thead-bg);
+  --el-fill-color-extra-light: var(--card);
+  --el-fill-color-dark: var(--border);
+  --el-fill-color-darker: var(--border);
   --el-fill-color-blank: var(--card);
   --el-border-radius-base: 8px;
   --el-font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
 }
 
+/* 清爽蓝 */
+:root[data-theme='light'] {
+  --primary: #2563EB;        --primary-hover: #1D4ED8;
+  --primary-tint: #EFF6FF;   --primary-tint-2: #DBEAFE;
+  --success: #16A34A;        --warning: #B45309;      --danger: #DC2626;
+  --bg: #F5F7FA;             --card: #FFFFFF;
+  --border: #E4E7ED;         --border-light: #EBEEF5;
+  --text: #1F2329;           --text-secondary: #475569; --text-muted: #8A919F;
+  --sidebar-bg: #0E1B33;     --sidebar-text: #C7D3E8;  --sidebar-muted: #7C8BA6; --sidebar-border: #1B2A47;
+  --thead-bg: #FAFBFC;       --row-hover: #F8FAFF;
+  --logo-1: #2563EB;         --logo-2: #60A5FA;
+}
+
 /* 深夜码农 */
-body[data-theme='dark'] {
+:root[data-theme='dark'] {
   --primary: #3D7EFF;        --primary-hover: #5B9BFF;
   --primary-tint: rgba(61, 126, 255, .14); --primary-tint-2: rgba(61, 126, 255, .32);
+  --warning: #FBBF24;        --danger: #F87171;
   --bg: #0F172A;             --card: #141D30;
   --border: #263149;         --border-light: #1E293F;
   --text: #E8EDF7;           --text-secondary: #A9B6CC; --text-muted: #71809B;
@@ -60,13 +85,15 @@ body[data-theme='dark'] {
   --thead-bg: #101A2E;       --row-hover: #18233A;
   --logo-1: #3D7EFF;         --logo-2: #22D3EE;
   --dot-weekend: #FBBF24;    --dot-holiday: #F87171;
+  /* 深色底上的标签用半透明色块，避免亮黄 / 亮红的实底色块刺眼 */
+  --warn-fg: #FBBF24;        --warn-bg: rgba(217, 119, 6, .16);   --warn-border: rgba(217, 119, 6, .38);   --warn-bar: #F59E0B;
+  --danger-fg: #F87171;      --danger-bg: rgba(220, 38, 38, .16);  --danger-border: rgba(220, 38, 38, .38);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, .35);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, .5);
-  --el-bg-color: var(--card);
 }
 
 /* 牛皮纸本 */
-body[data-theme='cream'] {
+:root[data-theme='cream'] {
   --primary: #B45309;        --primary-hover: #92400E;
   --primary-tint: #F7E8D4;   --primary-tint-2: #EDD3B3;
   --bg: #F7F1E4;             --card: #FFFDF8;
@@ -77,21 +104,9 @@ body[data-theme='cream'] {
   --logo-1: #D97706;         --logo-2: #B45309;
 }
 
-/* 草原放牛（默认） */
-body[data-theme='green'] {
-  --primary: #1E7F4F;        --primary-hover: #166A41;
-  --primary-tint: #E2F3E8;   --primary-tint-2: #C5E7D2;
-  --success: #1E7F4F;        --warning: #B45309;      --danger: #B91C1C;
-  --bg: #F0F6EF;             --card: #FFFFFF;
-  --border: #D8E6D6;         --border-light: #E4EFE2;
-  --text: #1E2B21;           --text-secondary: #4C5F4F; --text-muted: #7E937F;
-  --sidebar-bg: #122A1D;     --sidebar-text: #CFE3D4;  --sidebar-muted: #7FA08C; --sidebar-border: #1D3A2A;
-  --thead-bg: #F2F8F1;       --row-hover: #F0F8EF;
-  --logo-1: #16A34A;         --logo-2: #65A30D;
-}
+/* 草原放牛（默认）= :root 配色，无需单独覆盖块 */
 
-/* ---------- 全局基础 ---------- */
-* { scrollbar-width: thin; scrollbar-color: transparent transparent }
+/* ---------- 全局基础 ---------- */* { scrollbar-width: thin; scrollbar-color: transparent transparent }
 *:hover { scrollbar-color: var(--border) transparent }
 ::-webkit-scrollbar { width: 6px; height: 6px }
 ::-webkit-scrollbar-thumb { background: transparent; border-radius: 8px }
@@ -141,6 +156,8 @@ body {
 .sidebar-motto span { font-size: 10.5px; color: var(--sidebar-muted) }
 .side-menu { flex: 1; padding: 4px 14px; overflow-y: auto; position: relative; z-index: 1 }
 .menu-label { padding: 18px 12px 8px; font-size: 10px; letter-spacing: .16em; color: var(--sidebar-muted); font-weight: 700 }
+/* 分组（如「汇报」）与上下相邻项拉开一点距离，靠间距成组 */
+.menu-group { margin-bottom: 10px }
 .menu-item {
   display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; margin: 3px 0;
   border: 0; background: none; border-radius: 9px; cursor: pointer; text-align: left;
@@ -167,6 +184,13 @@ body {
   padding: 16px 20px; border-top: 1px solid var(--sidebar-border);
   color: var(--sidebar-muted); font-size: 10px; letter-spacing: .06em; position: relative; z-index: 1;
 }
+/* 矮窗口（最小 640 高）：收起座右铭并收紧菜单间距，让全部菜单项一屏可见、不必在菜单里滚动 */
+@media (max-height: 760px) {
+  .sidebar-motto { display: none }
+  .sidebar .brand { padding-top: 16px; padding-bottom: 12px }
+  .side-menu .menu-item { padding: 8px 12px; margin: 2px 0 }
+  .side-menu .menu-label { padding-top: 12px; padding-bottom: 6px }
+}
 .main-area { flex: 1; overflow-y: auto; padding: 34px 42px 40px; scrollbar-gutter: stable }
 .view-wrap { max-width: 1440px; margin: 0 auto }
 
@@ -191,21 +215,24 @@ body {
   content: ''; position: absolute; right: -16px; top: -24px; width: 76px; height: 76px;
   border-radius: 50%; background: var(--primary-tint); opacity: .55;
 }
-.stat-card.warn::after { background: var(--warning-tint, #FDF0D9) }
+.stat-card.warn::after { background: var(--warn-bg) }
 .stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(16, 24, 40, .07) }
 .stat-ico {
   width: 42px; height: 42px; border-radius: 12px; background: var(--primary-tint);
   color: var(--primary); display: flex; align-items: center; justify-content: center;
   position: relative; z-index: 1; font-size: 20px;
 }
-.stat-card.warn .stat-ico { color: #B45309; background: var(--warning-tint, #FDF0D9) }
+.stat-card.warn .stat-ico { color: var(--warn-fg); background: var(--warn-bg) }
 .stat-val { font-size: 24px; font-weight: 750; letter-spacing: -.04em; line-height: 1.1; position: relative; z-index: 1 }
-.stat-card.warn .stat-val { color: #B45309 }
+.stat-card.warn .stat-val { color: var(--warn-fg) }
 .stat-val small { font-size: 11.5px; font-weight: 400; color: var(--text-muted); margin-left: 2px }
 .stat-label { font-size: 11px; margin-top: 5px; color: var(--text-muted); position: relative; z-index: 1 }
+/* 红线提示单独成行（不与「本月加班」拼在一行里折行），数字不拆开 */
+.stat-sub { font-size: 11px; margin-top: 2px; color: var(--text-muted); white-space: nowrap; position: relative; z-index: 1 }
+.stat-sub.over { color: var(--danger); font-weight: 600 }
 /* 加班红线：距 36h 法定上限的进度条，超标后整卡转警示红（《劳动法》第四十一条） */
 .stat-progress { height: 4px; border-radius: 2px; background: var(--border-light); margin-top: 7px; position: relative; z-index: 1; overflow: hidden }
-.stat-progress i { display: block; height: 100%; border-radius: 2px; background: #D97706; transition: width .3s }
+.stat-progress i { display: block; height: 100%; border-radius: 2px; background: var(--warn-bar); transition: width .3s }
 .stat-card.over-line .stat-val, .stat-card.over-line .stat-label { color: var(--danger) }
 .stat-card.over-line .stat-ico { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent) }
 .stat-card.over-line .stat-progress i { background: var(--danger) }
@@ -215,20 +242,39 @@ body {
 .daytype-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 3px 9px; border-radius: 7px; font-weight: 500; border: 1px solid transparent }
 .daytype-tag .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor }
 .daytype-workday { background: var(--primary-tint); color: var(--primary); border-color: var(--primary-tint-2) }
-.daytype-weekend { background: #FDF0D9; color: #92400E; border-color: #F8E2B8 }
-.daytype-holiday { background: #F9E7E0; color: #991B1B; border-color: #F2C9BC }
+.daytype-weekend { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-border) }
+.daytype-holiday { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-border) }
 .ot-badge {
   display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700;
-  color: #B45309; background: #FDF0D9; border: 1px solid #F8E2B8; border-radius: 10px; padding: 1px 8px;
+  color: var(--warn-fg); background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: 10px; padding: 1px 8px;
+}
+
+/* ---------- AI 辅助标记：标题旁的小徽章（工作留痕的透明度） ---------- */
+.ai-tag {
+  display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 600;
+  padding: 1px 7px; margin-left: 6px; border-radius: 8px; vertical-align: 1px; cursor: default;
+  color: var(--primary); background: var(--primary-tint); border: 1px solid var(--primary-tint-2);
 }
 
 /* ---------- 编辑表单卡片 ---------- */
 .form-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px 30px; box-shadow: 0 8px 30px rgba(16, 24, 40, .045) }
-.md-preview { min-height: 320px; padding: 14px 16px; border: 1px solid var(--border-light); border-radius: 10px; background: var(--thead-bg) }
+.md-preview { min-height: 320px; padding: 14px 16px; border: 1px solid var(--border-light); border-radius: 10px; background: var(--thead-bg); font-size: 13.5px; line-height: 1.7 }
+.md-preview > :first-child { margin-top: 0 }
+.md-preview h1 { margin: 14px 0 8px; font-size: 19px }
 .md-preview h2 { margin: 14px 0 8px; font-size: 15.5px }
 .md-preview h3 { margin: 12px 0 6px; font-size: 14px; color: var(--text-secondary) }
-.md-preview ul { padding-left: 20px; margin: 6px 0 }
+.md-preview p { margin: 8px 0 }
+.md-preview ul, .md-preview ol { padding-left: 20px; margin: 6px 0 }
 .md-preview li { margin: 3px 0 }
+.md-preview a { color: var(--primary) }
+.md-preview code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; background: var(--primary-tint); padding: 1px 5px; border-radius: 4px }
+.md-preview pre { margin: 10px 0; padding: 12px 14px; border-radius: 8px; background: var(--border-light); overflow-x: auto }
+.md-preview pre code { background: none; padding: 0 }
+.md-preview table { display: block; max-width: 100%; margin: 10px 0; border-collapse: collapse; overflow-x: auto }
+.md-preview th, .md-preview td { padding: 6px 10px; border: 1px solid var(--border); text-align: left }
+.md-preview th { background: var(--thead-bg); font-weight: 600 }
+.md-preview blockquote { margin: 10px 0; padding: 2px 12px; border-left: 3px solid var(--primary-tint-2); color: var(--text-secondary) }
+.md-preview hr { margin: 14px 0; border: 0; border-top: 1px solid var(--border-light) }
 
 /* ---------- AI 流式输出区 ---------- */
 .stream-box {
@@ -269,8 +315,8 @@ body {
 .tl-day { font-size: 19px; font-weight: 700; line-height: 1.15 }
 .tl-week { font-size: 11.5px; color: var(--text-muted) }
 .tl-dot { position: absolute; left: 92px; top: 9px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); border: 3px solid var(--primary); z-index: 1 }
-.tl-dot.weekend { border-color: #d97706 }
-.tl-dot.holiday { border-color: #dc2626 }
+.tl-dot.weekend { border-color: var(--dot-weekend) }
+.tl-dot.holiday { border-color: var(--dot-holiday) }
 .tl-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 13px 16px; cursor: pointer; transition: all .18s; box-shadow: var(--shadow-card) }
 .tl-card:hover { border-color: var(--primary-tint-2); transform: translateY(-1px) }
 .tl-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
@@ -279,8 +325,14 @@ body {
 .tl-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--text-muted) }
 
 /* ---------- 列表风格：双栏主从 ---------- */
+/* 宽屏下整组占满「页头 + 筛选区」以下的剩余高度（底部留出分页条），两栏各自内部滚动，
+   详情面板底部的「编辑 / 删除」始终可见；日报页多一条统计概览条，高度再减去它 */
 .split { display: flex; gap: 14px; align-items: stretch }
-.split-list { width: 320px; flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-card); overflow-y: auto; max-height: calc(100vh - 330px) }
+.split-list { width: 320px; flex-shrink: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-card); overflow-y: auto }
+@media (min-width: 1101px) {
+  .split { height: calc(100vh - 351px); min-height: 320px }
+  .is-daily .split { height: calc(100vh - 474px) }
+}
 .split-item { padding: 10px 13px; border-bottom: 1px solid var(--border-light); border-left: 3px solid transparent; cursor: pointer; transition: background .15s }
 .split-item:hover { background: var(--row-hover) }
 .split-item.active { background: var(--primary-tint); border-left-color: var(--primary) }
@@ -289,13 +341,13 @@ body {
 .si-meta { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); margin-top: 3px }
 .si-dot { width: 8px; height: 8px; border-radius: 50%; margin-left: auto; flex-shrink: 0 }
 .si-dot.workday { background: var(--primary) }
-.si-dot.weekend { background: #d97706 }
-.si-dot.holiday { background: #dc2626 }
-.si-ot { color: #b45309; font-weight: 700 }
+.si-dot.weekend { background: var(--dot-weekend) }
+.si-dot.holiday { background: var(--dot-holiday) }
+.si-ot { color: var(--warn-fg); font-weight: 700 }
 .split-detail { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-card); padding: 20px 22px; display: flex; flex-direction: column }
 .sd-title { font-size: 17px; font-weight: 700; margin: 0 0 10px }
 .sd-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-muted); padding-bottom: 12px; border-bottom: 1px solid var(--border-light); margin-bottom: 12px }
-.sd-content { flex: 1; min-height: 180px; max-height: 460px; overflow-y: auto }
+.sd-content { flex: 1; min-height: 180px; overflow-y: auto }
 .sd-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-light) }
 
 /* ---------- 列表行内操作：图标幽灵按钮（编辑/导出/删除） ---------- */
@@ -356,6 +408,7 @@ body[data-layout='topnav'] .topnav { display: flex }
 .topnav .sidebar-motto { display: none }
 .topnav-nav { display: flex; gap: 6px; flex: 1; flex-wrap: wrap; align-items: center }
 .topnav-nav .menu-label { display: none }
+.topnav-nav .menu-group { display: contents }
 .topnav-nav .menu-item { padding: 9px 14px; width: auto; margin: 0 }
 .topnav-nav .menu-item.active::before { display: none }
 

@@ -4,8 +4,8 @@
  * 从 HTML 原型翻译，接正式数据源；选中态由父组件持有（selectedId 双向绑定）。
  */
 import { computed, watch, ref } from 'vue'
-import { marked } from 'marked'
 import { DAY_TYPE_LABEL, WEEK_CN, parseDate } from '../config/reports'
+import { renderMarkdown } from '../utils/markdown'
 import type { Report } from '@shared/types'
 
 const props = defineProps<{ items: Report[]; type: string }>()
@@ -22,7 +22,7 @@ watch(
 )
 
 const current = computed(() => props.items.find((r) => r.id === selectedId.value) ?? null)
-const previewHtml = computed(() => marked.parse(current.value?.content || '_（空）_', { async: false }) as string)
+const previewHtml = computed(() => renderMarkdown(current.value?.content || '_（空）_'))
 const scrollRef = ref<HTMLElement | null>(null)
 watch(current, () => { if (scrollRef.value) scrollRef.value.scrollTop = 0 })
 </script>
@@ -53,6 +53,7 @@ watch(current, () => { if (scrollRef.value) scrollRef.value.scrollTop = 0 })
     <div v-if="current" class="split-detail">
       <h3 class="sd-title">{{ current.title }}</h3>
       <div class="sd-meta">
+        <span v-if="current.aiAssisted" class="ai-tag" title="初稿由 AI 辅助生成">✨ AI 初稿</span>
         <span v-if="isDaily" class="daytype-tag" :class="`daytype-${current.dayType}`"><span class="dot" />{{ DAY_TYPE_LABEL[current.dayType] }}</span>
         <span>{{ current.periodStart }}{{ current.periodStart !== current.periodEnd ? ' ~ ' + current.periodEnd : '' }}</span>
         <span v-if="current.overtimeHours > 0" class="ot-badge">工作 {{ current.workHours }}h · 加班 {{ current.overtimeHours }}h</span>

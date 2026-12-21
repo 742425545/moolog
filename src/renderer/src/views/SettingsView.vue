@@ -1,14 +1,18 @@
 <script setup lang="ts">
 /**
- * 系统设置中心：外观与体验 / AI 助手 / 统计口径 / 数据与备份 / 关于 MooLog。
+ * 系统设置中心：外观与体验 / AI 助手 / 统计口径 / 日报习惯 / 数据与备份 / 关于 MooLog。
+ * 设置读写统一走 settings.get / settings.save（按 key，主进程自动补默认值）。
  */
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
 import CowMark from '../components/CowMark.vue'
-import { DEFAULT_STATS, monthlyToHourly } from '@shared/overtime'
+import { DEFAULT_SETTINGS } from '@shared/settings'
+import { defaultOvertime, monthlyToHourly } from '@shared/overtime'
+import { parseDateSet, resolveDayType } from '@shared/holiday'
 import { toPlain } from '../utils/plain'
-import type { AiProtocol, AiSettings, AppearanceSettings, BackupSettings, DailyTemplateSettings, PromptSettings, ReminderSettings, StatsSettings } from '@shared/types'
+import { version } from '../../../../package.json'
+import type { AiProtocol, AiSettings, AppearanceSettings, BackupSettings, BackupStatus, CompatSettings, DailyTemplateSettings, HolidayCalendarSettings, PromptSettings, ReminderSettings, Report, StatsSettings } from '@shared/types'
 
 /* ---- 分类导航 ---- */
 const activeTab = ref<'appearance' | 'ai' | 'stats' | 'daily' | 'data' | 'about'>('appearance')
@@ -21,8 +25,8 @@ const tabs = [
   { key: 'about', label: '关于 MooLog' }
 ] as const
 
-/* ---- 外观 ---- */
-const appearance = ref<AppearanceSettings>({ theme: 'green', layout: 'sidebar', listStyle: 'table' })
+/* ---- 外观 ----（各设置项的初始值取共享默认值，挂载后被库内值覆盖） */
+const appearance = ref<AppearanceSettings>({ ...DEFAULT_SETTINGS.appearance })
 const THEMES = [
   { value: 'light', label: '清爽蓝' },
   { value: 'dark', label: '深夜码农' },
@@ -41,15 +45,24 @@ const LIST_STYLES = [
 
 async function saveAppearance(patch: Partial<AppearanceSettings>): Promise<void> {
   appearance.value = { ...appearance.value, ...patch }
-  document.body.dataset.theme = appearance.value.theme
+  document.documentElement.dataset.theme = appearance.value.theme
   document.body.dataset.layout = appearance.value.layout
-  await window.moolog.settings.saveAppearance(toPlain(appearance.value))
+  await window.moolog.settings.save('appearance', toPlain(appearance.value))
   ElMessage.success('外观已保存')
 }
 
+/* ---- 兼容模式（界面白屏/花屏时改用软件渲染，需重启生效） ---- */
+const compat = ref<CompatSettings>({ disableGpu: false })
+
+async function saveCompat(v: boolean): Promise<void> {
+  compat.value = { disableGpu: v }
+  await window.moolog.app.setCompat(toPlain(compat.value))
+  ElMessage.success(v ? '已开启兼容模式，重启应用后生效' : '已关闭兼容模式，重启应用后生效')
+}
+
 /* ---- AI ---- */
-const ai = ref<AiSettings>({ protocol: 'openai', baseUrl: '', apiKey: '', model: '' })
-const prompt = ref<PromptSettings>({ extra: '' })
+const ai = ref<AiSettings>({ ...DEFAULT_SETTINGS.ai })
+const prompt = ref<PromptSettings>({ ...DEFAULT_SETTINGS.prompt })
 const testing = ref(false)
 
 /** 各协议的推荐配置：切换协议时预填（仅覆盖仍为空或属于其他协议预填值的字段） */
@@ -80,39 +93,98 @@ async function testAi(): Promise<void> {
   }
 }
 async function saveAi(): Promise<void> {
-  await window.moolog.settings.saveAi(toPlain(ai.value))
-  await window.moolog.settings.savePrompt(toPlain(prompt.value))
+  // API Key 经主进程 safeStorage 加密后落库（备份文件不再携带明文密钥）
+  await window.moolog.settings.save('ai', toPlain(ai.value))
+  await window.moolog.settings.save('prompt', toPlain(prompt.value))
   ElMessage.success('设置已保存')
 }
 
 /* ---- 统计口径 ---- */
-const statsCfg = ref<StatsSettings>({ ...DEFAULT_STATS, multiplier: { ...DEFAULT_STATS.multiplier } })
+const statsCfg = ref<StatsSettings>({ ...DEFAULT_SETTINGS.stats, multiplier: { ...DEFAULT_SETTINGS.stats.multiplier } })
 
 async function saveStatsCfg(): Promise<void> {
-  await window.moolog.settings.saveStats(toPlain(statsCfg.value))
+  await window.moolog.settings.save('stats', toPlain(statsCfg.value))
   ElMessage.success('统计口径已保存')
 }
 
 /* ---- 日报习惯：下班提醒 + 日报模板 ---- */
-const reminder = ref<ReminderSettings>({ enabled: false, offWorkTime: '18:00' })
-const tpl = ref<DailyTemplateSettings>({ content: '' })
+const reminder = ref<ReminderSettings>({ ...DEFAULT_SETTINGS.reminder })
+const tpl = ref<DailyTemplateSettings>({ ...DEFAULT_SETTINGS.dailyTemplate })
 
 async function saveReminder(): Promise<void> {
-  await window.moolog.settings.saveReminder(toPlain(reminder.value))
+  await window.moolog.settings.save('reminder', toPlain(reminder.value))
   ElMessage.success('提醒设置已保存')
 }
 async function saveTemplate(): Promise<void> {
-  await window.moolog.settings.saveDailyTemplate(toPlain(tpl.value))
+  await window.moolog.settings.save('dailyTemplate', toPlain(tpl.value))
   ElMessage.success('日报模板已保存')
 }
 
+/* ---- 节假日与调休 ---- */
+const holidayCfg = ref<HolidayCalendarSettings>({ ...DEFAULT_SETTINGS.holidayCalendar })
+const holidayBusy = ref(false)
+
+async function saveHolidayCfg(): Promise<void> {
+  await window.moolog.settings.save('holidayCalendar', toPlain(holidayCfg.value))
+  ElMessage.success('节假日设置已保存')
+}
+
+/**
+ * 按当前日历批量修正已有日报：先保存编辑中的日历 → 全量取日报算出需修正的篇数 → 让用户选修正方式 → 逐条更新。
+ * 只翻日期类型不重算加班会算错（补班日的 8 小时仍按加班计、真正的节假日反而漏算），
+ * 所以提供「改类型并重算加班」：工作日加班 = 工时 − 8，休息日 / 节假日加班 = 全部工时。
+ */
+async function applyHolidayToExisting(): Promise<void> {
+  holidayBusy.value = true
+  try {
+    await window.moolog.settings.save('holidayCalendar', toPlain(holidayCfg.value))
+    const cal = { holidays: parseDateSet(holidayCfg.value.holidays), workdays: parseDateSet(holidayCfg.value.workdays) }
+    const targets: Report[] = []
+    let page = 1
+    for (;;) {
+      const res = await window.moolog.report.list({ type: 'daily', page, pageSize: 200 })
+      for (const r of res.items) {
+        if (r.dayType !== resolveDayType(r.periodStart, cal)) targets.push(r)
+      }
+      if (page * 200 >= res.total) break
+      page++
+    }
+    if (!targets.length) return void ElMessage.info('没有需要修正的日报')
+    let recompute: boolean
+    try {
+      await ElMessageBox.confirm(
+        `将按日历修正 ${targets.length} 篇日报的日期类型。\n「重算加班」会把它们的加班时长改为默认规则：工作日 = 工时 − 8，休息日 / 节假日 = 全部工时。`,
+        '修正确认',
+        { type: 'warning', confirmButtonText: '改类型并重算加班', cancelButtonText: '仅改日期类型', distinguishCancelAndClose: true }
+      )
+      recompute = true
+    } catch (action) {
+      if (action !== 'cancel') return // 右上角关闭 / Esc：放弃本次修正
+      recompute = false
+    }
+    for (const r of targets) {
+      const dayType = resolveDayType(r.periodStart, cal)
+      await window.moolog.report.save({
+        ...toPlain(r),
+        dayType,
+        overtimeHours: recompute ? defaultOvertime(dayType, r.workHours) : r.overtimeHours
+      })
+    }
+    ElMessage.success(`已修正 ${targets.length} 篇日报的日期类型${recompute ? '并重算加班时长' : ''}`)
+  } finally {
+    holidayBusy.value = false
+  }
+}
+
 /* ---- 自动备份 ---- */
-const backupCfg = ref<BackupSettings>({ enabled: true, keepCount: 7, dir: '', time: '' })
+const backupCfg = ref<BackupSettings>({ ...DEFAULT_SETTINGS.backup })
 /** 备份目录展示（空 = 默认目录） */
 const backupDirDisplay = computed(() => backupCfg.value.dir.trim() || `${dataPath.value}\\backups`)
+/** 最近一次自动备份状态（成功时间 / 失败原因） */
+const backupStatus = ref<BackupStatus>({ lastAt: '', lastError: '' })
 
 async function saveBackupCfg(): Promise<void> {
-  await window.moolog.settings.saveBackup(toPlain(backupCfg.value))
+  await window.moolog.settings.save('backup', toPlain(backupCfg.value))
   ElMessage.success('备份设置已保存')
 }
 
@@ -135,7 +207,7 @@ async function onRestore(): Promise<void> {
   dataBusy.value = true
   try {
     const r = await window.moolog.data.restoreBackup()
-    if (!r.ok && r.message !== '已取消') ElMessage.error(r.message)
+    if (!r.ok && !r.canceled) ElMessage.error(r.error)
   } catch (err) {
     ElMessage.error(`还原异常：${(err as Error).message}`)
   } finally {
@@ -151,8 +223,8 @@ async function onBackup(): Promise<void> {
   dataBusy.value = true
   try {
     const r = await window.moolog.data.backup()
-    if (r.ok) ElMessage.success(`备份完成：${r.message}`)
-    else if (r.message !== '已取消') ElMessage.error(r.message)
+    if (r.ok) ElMessage.success(`备份完成：${r.value}`)
+    else if (!r.canceled) ElMessage.error(r.error)
   } finally {
     dataBusy.value = false
   }
@@ -161,24 +233,27 @@ async function onExportMd(): Promise<void> {
   dataBusy.value = true
   try {
     const r = await window.moolog.data.exportMd()
-    if (r.ok) ElMessage.success(r.message)
-    else if (r.message !== '已取消') ElMessage.error(r.message)
+    if (r.ok) ElMessage.success(r.value)
+    else if (!r.canceled) ElMessage.error(r.error)
   } finally {
     dataBusy.value = false
   }
 }
 
 onMounted(async () => {
-  appearance.value = await window.moolog.settings.getAppearance()
-  document.body.dataset.theme = appearance.value.theme
+  appearance.value = await window.moolog.settings.get('appearance')
+  document.documentElement.dataset.theme = appearance.value.theme
   document.body.dataset.layout = appearance.value.layout
-  ai.value = await window.moolog.settings.getAi()
-  prompt.value = await window.moolog.settings.getPrompt()
-  statsCfg.value = await window.moolog.settings.getStats()
-  reminder.value = await window.moolog.settings.getReminder()
-  tpl.value = await window.moolog.settings.getDailyTemplate()
-  backupCfg.value = await window.moolog.settings.getBackup()
-  dataPath.value = await window.moolog.settings.dataPath()
+  ai.value = await window.moolog.settings.get('ai')
+  prompt.value = await window.moolog.settings.get('prompt')
+  statsCfg.value = await window.moolog.settings.get('stats')
+  reminder.value = await window.moolog.settings.get('reminder')
+  tpl.value = await window.moolog.settings.get('dailyTemplate')
+  backupCfg.value = await window.moolog.settings.get('backup')
+  holidayCfg.value = await window.moolog.settings.get('holidayCalendar')
+  backupStatus.value = await window.moolog.data.backupStatus()
+  compat.value = await window.moolog.app.compat()
+  dataPath.value = await window.moolog.app.dataPath()
 })
 </script>
 
@@ -233,13 +308,20 @@ onMounted(async () => {
               {{ s.label }}
             </el-button>
           </div>
+
+          <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 24px 0 8px">界面兼容模式</div>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <el-switch :model-value="compat.disableGpu" @change="(v: unknown) => saveCompat(Boolean(v))" />
+            <span style="font-size: 12px; color: var(--text-muted)">仅当窗口白屏 / 花屏时开启（改用软件渲染，重启应用后生效）</span>
+          </div>
         </section>
 
         <!-- AI 助手 -->
         <section v-if="activeTab === 'ai'" class="settings-section">
           <h3>AI 助手</h3>
           <p class="sec-desc">
-            三种协议可选：OpenAI 兼容（GLM / DeepSeek / Kimi / Qwen / Ollama…）、Claude、Gemini。密钥仅存本机。
+            三种协议可选：OpenAI 兼容（GLM / DeepSeek / Kimi / Qwen / Ollama…）、Claude、Gemini。
+            密钥经系统加密后存本机，备份文件里不再带明文密钥。
             模型名填所填服务端点支持的模型——如智谱的 Anthropic 入口（/api/anthropic）填 glm-4.6，Anthropic 官方填 claude-sonnet-4-5。
           </p>
           <el-form label-position="top" style="max-width: 640px">
@@ -330,6 +412,26 @@ onMounted(async () => {
           <div style="display: flex; justify-content: flex-end; max-width: 640px; margin-top: 12px">
             <el-button type="primary" @click="saveTemplate">保存模板</el-button>
           </div>
+
+          <h3 style="margin-top: 28px">节假日与调休</h3>
+          <p class="sec-desc">
+            每年按国务院放假安排维护两份日期表，日报的日期类型即可自动识别：法定节假日按 3 倍加班口径统计，调休补班的周末按工作日算。
+            每行一个日期（YYYY-MM-DD），# 后可写备注。保存后对新建 / 编辑日报生效。
+          </p>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 640px">
+            <div>
+              <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">法定节假日</div>
+              <el-input v-model="holidayCfg.holidays" type="textarea" :rows="7" placeholder="2027-01-01" spellcheck="false" />
+            </div>
+            <div>
+              <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">调休补班日（周末上班）</div>
+              <el-input v-model="holidayCfg.workdays" type="textarea" :rows="7" placeholder="2027-02-14" spellcheck="false" />
+            </div>
+          </div>
+          <div style="display: flex; justify-content: flex-end; max-width: 640px; margin-top: 12px; gap: 10px">
+            <el-button :loading="holidayBusy" @click="applyHolidayToExisting">按日历修正已有日报…</el-button>
+            <el-button type="primary" @click="saveHolidayCfg">保存节假日设置</el-button>
+          </div>
         </section>
 
         <!-- 数据与备份 -->
@@ -345,11 +447,11 @@ onMounted(async () => {
           <h3 style="margin-top: 28px">每日自动备份</h3>
           <p class="sec-desc">每天到设定时间自动备份一份（错过时间点开机也会补上），滚动保留最近几份，超出自动清理最旧的——就算忘了手动备份，数据也有兜底。</p>
           <el-form label-position="top" style="max-width: 640px">
-            <div style="display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap">
+            <div style="display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap">
               <el-form-item label="启用自动备份">
                 <el-switch v-model="backupCfg.enabled" @change="saveBackupCfg" />
               </el-form-item>
-              <el-form-item label="备份时间">
+              <el-form-item label="备份时间" class="stack-item">
                 <el-time-select
                   v-model="backupCfg.time"
                   start="00:00"
@@ -360,7 +462,7 @@ onMounted(async () => {
                   style="width: 140px"
                   @change="saveBackupCfg"
                 />
-                <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">留空 = 每天首次启动时立即备份</div>
+                <div style="font-size: 12px; color: var(--text-muted)">留空 = 每天首次启动时立即备份</div>
               </el-form-item>
               <el-form-item label="保留份数">
                 <el-input-number v-model="backupCfg.keepCount" :min="1" :max="30" :step="1" :precision="0" @change="saveBackupCfg" />
@@ -368,6 +470,10 @@ onMounted(async () => {
             </div>
           </el-form>
           <div class="path-box">🗂 {{ backupDirDisplay }}\moolog-YYYYMMDD.db</div>
+          <div style="font-size: 12px; margin-top: 8px; color: var(--text-muted)">
+            上次自动备份：{{ backupStatus.lastAt || '尚未备份' }}
+            <span v-if="backupStatus.lastError" style="color: var(--danger)"> · 失败：{{ backupStatus.lastError }}</span>
+          </div>
           <div style="display: flex; gap: 10px; margin-top: 10px">
             <el-button size="small" @click="onPickBackupDir">更改备份目录…</el-button>
             <el-button v-if="backupCfg.dir.trim()" size="small" @click="onResetBackupDir">恢复默认目录</el-button>
@@ -386,7 +492,7 @@ onMounted(async () => {
               <div class="brand-logo"><CowMark /></div>
               <div>
                 <h3>MooLog</h3>
-                <div class="about-version">v0.1.0 · OPEN SOURCE · 牛马日志</div>
+                <div class="about-version">v{{ version }} · OPEN SOURCE · 牛马日志</div>
               </div>
             </div>
             <p>Moo = 牛的叫声，Log = 日志。<br />给认真工作的普通人，一本真正属于自己的工作日志。<br />认真记录，按时下班；牛马，也有草原。</p>
@@ -396,7 +502,7 @@ onMounted(async () => {
             </div>
           </div>
           <div class="about-features">
-            <div class="about-feature"><b>工作留痕，不止打卡</b><p>日报、周报、月度与季度总结统一管理，让每一份付出都有迹可循。</p></div>
+            <div class="about-feature"><b>工作留痕，不止打卡</b><p>日报、周报、月报、季报到年报统一管理，让每一份付出都有迹可循。</p></div>
             <div class="about-feature"><b>加班记录，清清楚楚</b><p>区分工作日、休息日与法定节假日，为加班统计和劳动权益保留依据。</p></div>
             <div class="about-feature"><b>AI 是助手，不是代笔</b><p>只基于真实日报生成初稿；你可以约束风格、字数与重点，最终由你确认。</p></div>
             <div class="about-feature"><b>开源，意味着信任</b><p>代码公开、数据本地、模型可换。没有账号体系，也不上传你的工作。</p></div>
@@ -406,3 +512,12 @@ onMounted(async () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 「备份时间」下的说明文字另起一行（表单项内容区默认横排，会挤在同一行） */
+.stack-item :deep(.el-form-item__content) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+</style>

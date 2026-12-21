@@ -4,7 +4,7 @@
  * - 月计薪天数 21.75 天：劳社部发〔2008〕3 号
  * - 加班倍率 1.5 / 2 / 3 倍：《劳动合同法》第四十四条
  */
-import type { StatsSettings } from './types'
+import type { DayType, StatsSettings } from './types'
 
 /** 法定月计薪天数（21.75 天） */
 export const LEGAL_WORK_DAYS_PER_MONTH = 21.75
@@ -19,6 +19,11 @@ export const LEGAL_MONTHLY_OVERTIME = 36
 export function monthlyToHourly(monthlySalary: number): number {
   if (monthlySalary <= 0) return 0
   return monthlySalary / LEGAL_WORK_DAYS_PER_MONTH / LEGAL_HOURS_PER_DAY
+}
+
+/** 按日期类型推导默认加班时长：工作日取超出标准工时的部分，休息日 / 法定节假日取全部工时 */
+export function defaultOvertime(dayType: DayType, workHours: number): number {
+  return dayType === 'workday' ? Math.max(0, workHours - LEGAL_HOURS_PER_DAY) : workHours
 }
 
 /** 统计口径默认值（首次使用 / 设置缺省时） */

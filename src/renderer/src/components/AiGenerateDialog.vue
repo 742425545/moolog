@@ -1,13 +1,15 @@
 <script setup lang="ts">
 /**
  * AI 生成对话框：时间段选择（含快捷周期）+ 补充要求 + 流式输出 + 采用草稿。
- * 流式事件经 window.moolog.ai.onStream 订阅，requestId 关联本次生成。
+ * 流式事件经 window.moolog.ai.onStream 订阅，requestId 关联本次生成；
+ * 关闭弹窗 / 离开页面时取消进行中的请求（不白白烧 token，旧流也不会写进新弹窗）。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { MagicStick, Refresh } from '@element-plus/icons-vue'
 import { REPORT_TYPES, quickPeriods } from '../config/reports'
+import { stripOuterCodeFence } from '@shared/text'
 import type { ReportType } from '@shared/types'
 
 const props = defineProps<{ modelValue: boolean; type: ReportType }>()
@@ -46,6 +48,9 @@ watch(
       resetPeriod()
       streamText.value = ''
       generating.value = false
+      requestId = '' // 重置关联：旧请求的残留事件不再写入本弹窗
+    } else {
+      stopGenerate()
     }
   }
 )
@@ -65,10 +70,16 @@ function applyQuick(q: { from: string; to: string }): void {
   toDate.value = q.to
 }
 
+/** 素材计数请求序号：快速切换日期时只认最后一次请求的结果（防乱序覆盖） */
+let materialSeq = 0
 async function updateMaterial(): Promise<void> {
-  if (genType.value === 'daily') return // 日报素材来自手动粘贴框，不查库
+  if (genType.value === 'daily') {
+    materialCount.value = 0 // 日报素材来自手动粘贴框，不查库
+    return
+  }
+  const seq = ++materialSeq
   const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: toDate.value, page: 1, pageSize: 1 })
-  materialCount.value = page.total
+  if (seq === materialSeq) materialCount.value = page.total
 }
 watch([fromDate, toDate], () => void updateMaterial())
 
@@ -78,6 +89,16 @@ const generating = ref(false)
 let requestId = ''
 let unsubscribe: (() => void) | null = null
 const streamBox = ref<HTMLElement | null>(null)
+/** 生成请求序号：点击「停止」时若发起请求的调用尚未返回，返回后据此发现已被放弃并立即取消 */
+let generateSeq = 0
+
+/** 停止进行中的生成（取消上游请求并复位状态） */
+function stopGenerate(): void {
+  generateSeq++
+  if (requestId) void window.moolog.ai.cancel(requestId)
+  requestId = ''
+  generating.value = false
+}
 
 async function generate(): Promise<void> {
   if (!fromDate.value || !toDate.value) return void ElMessage.warning('请选择时间段')
@@ -87,13 +108,23 @@ async function generate(): Promise<void> {
   if (genType.value === 'custom' && !customTitle.value.trim()) return void ElMessage.warning('请填写总结名称')
   streamText.value = ''
   generating.value = true
-  requestId = await window.moolog.ai.generate({
-    type: genType.value,
-    fromDate: fromDate.value,
-    toDate: toDate.value,
-    requirement: requirement.value,
-    extraMaterial: genType.value === 'daily' ? materialBox.value : undefined
-  })
+  const seq = ++generateSeq
+  try {
+    const id = await window.moolog.ai.generate({
+      type: genType.value,
+      // 专题总结把名称/用途传给模型（决定结构、语气与侧重）
+      title: genType.value === 'custom' ? customTitle.value.trim() : undefined,
+      fromDate: fromDate.value,
+      toDate: toDate.value,
+      requirement: requirement.value,
+      extraMaterial: genType.value === 'daily' ? materialBox.value : undefined
+    })
+    if (seq !== generateSeq) return void window.moolog.ai.cancel(id)
+    requestId = id
+  } catch (err) {
+    if (seq === generateSeq) generating.value = false
+    ElMessage.error(`生成失败：${(err as Error).message}`)
+  }
 }
 
 /** 订阅流式事件（组件挂载期间常驻，按 requestId 过滤） */
@@ -105,27 +136,53 @@ unsubscribe = window.moolog.ai.onStream((event) => {
     if (streamBox.value) streamBox.value.scrollTop = streamBox.value.scrollHeight
   } else if (event.kind === 'done') {
     generating.value = false
+    // 空输出按失败处理（部分网关静默返回空流），截断给出可见提示
+    if (!streamText.value.trim()) {
+      streamText.value = ''
+      ElMessage.error('模型未返回内容，请重试或更换模型')
+    } else if (event.notice) {
+      ElMessage.warning(event.notice)
+    }
   } else if (event.kind === 'error') {
     generating.value = false
     ElMessage.error(event.message ?? '生成失败')
   }
 })
-onBeforeUnmount(() => unsubscribe?.())
+onBeforeUnmount(() => {
+  stopGenerate()
+  unsubscribe?.()
+})
 
-/** 采用草稿 → 跳转编辑页（新建，预填内容） */
+/** 采用草稿 → 跳转编辑页（草稿经路由 state 传递）；日报当天已有记录则直接在其上编辑，避免撞同日唯一约束 */
 async function adopt(): Promise<void> {
   const label = REPORT_TYPES[genType.value].label
   const from = fromDate.value.slice(5).replace('-', '.')
   const to = toDate.value.slice(5).replace('-', '.')
-  // 标题命名：自定义总结用用户起的名字；单日（日报）只显示一个日期；区间类型「起 - 止」
+  // 标题命名：专题总结用用户起的名字；单日（日报）只显示一个日期；区间类型「起 - 止」
   let title: string
   if (genType.value === 'custom') title = customTitle.value.trim()
   else if (fromDate.value === toDate.value) title = `${label}（${from}）`
   else title = `${label}（${from} - ${to}）`
+  // 日报：目标日期已有记录时编辑该记录（AI 覆盖其内容、保留原标题），否则新建
+  let targetId = 'new'
+  if (genType.value === 'daily') {
+    const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: fromDate.value, page: 1, pageSize: 1 })
+    if (page.items[0]) targetId = String(page.items[0].id)
+  }
+  const content = stripOuterCodeFence(streamText.value)
   emit('update:modelValue', false)
-  await router.push({ name: 'edit', params: { type: genType.value, id: 'new' } })
-  // 通过路由 query 传递草稿（编辑页 onMounted 后写入表单）
-  window.dispatchEvent(new CustomEvent('moolog:draft', { detail: { title, periodStart: fromDate.value, periodEnd: toDate.value, content: streamText.value } }))
+  // 草稿放路由 state：编辑页同步读取，无跨组件事件的时序问题；读取后即清除避免刷新重复带入。
+  // 模型爱用 ```markdown 围栏包全文，采用前剥掉（否则正文变成一个大代码块）
+  await router.push({
+    name: 'edit',
+    params: { type: genType.value, id: targetId },
+    state: {
+      moologDraft:
+        targetId === 'new'
+          ? { title, periodStart: fromDate.value, periodEnd: toDate.value, content, aiAssisted: true }
+          : { content, aiAssisted: true }
+    }
+  })
   emit('adopted')
 }
 </script>
@@ -134,7 +191,7 @@ async function adopt(): Promise<void> {
   <el-dialog v-model="visible" :title="genType === 'daily' ? 'AI 帮写日报' : `AI 生成${REPORT_TYPES[genType].label}`" width="680px" top="6vh">
     <div style="display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 18px">
       <div>
-        <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">总结类型</div>
+        <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">报表类型</div>
         <el-select v-model="genType" style="width: 100%">
           <el-option v-for="t in GENERATABLE_TYPES" :key="t.value" :label="t.label" :value="t.value" />
         </el-select>
@@ -157,7 +214,7 @@ async function adopt(): Promise<void> {
       </div>
     </div>
 
-    <!-- 自定义总结：名称由用户决定（述职 / 专项复盘 / 转正总结…） -->
+    <!-- 专题总结：名称由用户决定（述职 / 专项复盘 / 转正总结…） -->
     <div v-if="genType === 'custom'" style="margin-top: 14px">
       <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">总结名称</div>
       <el-input v-model="customTitle" maxlength="50" show-word-limit placeholder="例如：Q3 述职材料 / 支付稳定性专项复盘 / 转正总结" />
@@ -196,6 +253,8 @@ async function adopt(): Promise<void> {
 
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
+      <!-- 生成中可随时停止：已输出的部分内容保留，仍可「采用并编辑」 -->
+      <el-button v-if="generating" type="warning" plain @click="stopGenerate">停止生成</el-button>
       <el-button v-if="streamText && !generating" :icon="Refresh" @click="generate">重新生成</el-button>
       <el-button v-if="streamText && !generating" type="primary" plain @click="adopt">采用并编辑</el-button>
       <el-button type="primary" :icon="MagicStick" :loading="generating" @click="generate">

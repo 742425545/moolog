@@ -4,13 +4,9 @@
  * 点击通知会把主窗口带到前台。
  */
 import { BrowserWindow, Notification } from 'electron'
-import { getSettings } from '../db/settings'
+import { getSetting } from '../db/settings'
 import { shouldRemind, toDateStr } from '@shared/reminder'
 import type { DatabaseType } from '../db/types'
-import type { ReminderSettings } from '@shared/types'
-
-/** 提醒设置默认值：关闭，18:00 */
-export const DEFAULT_REMINDER: ReminderSettings = { enabled: false, offWorkTime: '18:00' }
 
 /** 今天是否已写过日报（按 period_start 判断，走 report 表） */
 function hasDailyReport(db: DatabaseType, date: string): boolean {
@@ -23,7 +19,7 @@ export function startReminderScheduler(db: DatabaseType): void {
   let remindedDate = ''
   const timer = setInterval(() => {
     const today = toDateStr(new Date())
-    const settings = getSettings<ReminderSettings>(db, 'reminder', DEFAULT_REMINDER)
+    const settings = getSetting(db, 'reminder')
     if (!shouldRemind({ settings, now: new Date(), hasTodayReport: hasDailyReport(db, today), remindedToday: remindedDate === today })) return
     remindedDate = today
     const n = new Notification({
