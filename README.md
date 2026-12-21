@@ -40,12 +40,16 @@ Moo = 牛的叫声，Log = 日志 —— 把「牛马」的「牛」具象化。
 
 ## 🚀 快速开始
 
+**前置要求**：Node.js ≥ 20 与 npm；Windows / macOS / Linux 均可开发（安装包目前仅构建 Windows x64）。
+
 ```bash
-git clone https://gitee.com/yangyao742425545/moolog.git
+git clone https://github.com/742425545/moolog.git
 cd moolog
 npm install        # 已配置国内镜像（registry / Electron 二进制 / better-sqlite3）
 npm run dev        # 启动 Electron 窗口（热更新）
 ```
+
+> 国内访问慢可走 Gitee 镜像：https://gitee.com/yangyao742425545/moolog （代码同步；Release 与 Issue 以 GitHub 为准）
 
 其他命令：
 
@@ -87,7 +91,6 @@ moolog/
 │           ├── config/      # 报表类型与日期算法
 │           └── styles/      # 主题（CSS 变量 + Element Plus 桥接）
 ├── tests/               # 单元测试（DAO / 纯函数 / SSE 解析）
-├── prototype/           # 设计阶段 HTML 交互原型（单文件，浏览器可直接打开）
 └── docs/                # 截图
 ```
 
@@ -116,6 +119,18 @@ Electron 45 · Vue 3 · Element Plus · TypeScript · electron-vite · better-sq
 ## 🤝 参与贡献
 
 欢迎 Issue 与 PR：提需求前请先看一眼路线图里是否已有计划。提交信息建议使用约定式格式（`feat:` / `fix:` / `docs:` / `refactor:`）。
+
+## 🧩 开源致谢
+
+本项目站在以下开源组件之上（向它们的作者致敬）：
+
+- [Electron](https://www.electronjs.org/) / [Vue 3](https://vuejs.org/) / [Element Plus](https://element-plus.org/) —— 应用框架与界面（MIT）
+- [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) —— 本地存储（MIT）
+- [marked](https://marked.js.org/)（MIT）+ [DOMPurify](https://github.com/cure53/DOMPurify)（Apache-2.0 / MPL-2.0）—— Markdown 渲染与净化
+- [docx](https://docx.js.org/) —— Word 导出（MIT）
+- [electron-vite](https://electron-vite.org/) / [Vite](https://vite.dev/) / [vitest](https://vitest.dev/) —— 构建与测试（MIT）
+
+加班折算口径依据：《劳动合同法》第四十四条、劳社部发〔2008〕3 号（月计薪天数 21.75 天）。**口径与计算结果仅供个人参考，不构成法律意见；实际加班费以劳动合同、公司制度与当地规定为准。**
 
 ## 📄 License
 
