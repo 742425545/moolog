@@ -113,6 +113,7 @@ Electron 45 · Vue 3 · Element Plus · TypeScript · electron-vite · better-sq
 - [x] AI 帮写日报：粘贴当天素材，AI 组织成文
 - [x] 节假日与调休日历：自动识别日期类型，一键修正历史日报
 - [x] 编辑页本地草稿防丢 · AI 来源标记 · 四套主题完整适配
+- [x] v0.2.0 优化轮：asar 瘦身 75% · AI 走系统代理与超时看门狗 · VACUUM INTO 一致性备份 · 按日历批量修正单事务化
 - [ ] 系统托盘 + 开机自启
 - [ ] 多语言（中/英）
 
