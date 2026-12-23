@@ -16,6 +16,11 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
 files:
   - out/**
+# 只保留中英文语言包：Electron 默认带全部 55 种语言的 locales（约 49MB），
+# 其中绝大多数用不到，缺失的语言会自动回退到 en-US
+electronLanguages:
+  - zh-CN
+  - en-US
 # 图标等资源随包分发：BrowserWindow.icon 读 process.resourcesPath/resources/icon.png
 extraResources:
   - from: resources
