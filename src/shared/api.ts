@@ -28,6 +28,8 @@ export interface MoologApi {
     remove(id: number): Promise<boolean>
     /** 月度加班统计（统计概览条） */
     overtimeStats(yearMonth: string): Promise<{ count: number; total: number; workday: number; weekendHoliday: number }>
+    /** 按节假日日历批量修正已有日报的日期类型（可选重算加班）；dryRun 只统计；返回修正篇数 */
+    recomputeDayTypes(holidays: string, workdays: string, opts: { dryRun?: boolean; recomputeOvertime?: boolean }): Promise<number>
   }
   /** 设置读写（按 key 泛型取值，主进程自动补默认值） */
   settings: {

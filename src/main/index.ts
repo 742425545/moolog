@@ -78,6 +78,8 @@ function initDatabase(): Database.Database {
   fs.mkdirSync(dir, { recursive: true })
   const db = new Database(path.join(dir, 'moolog.db'))
   db.pragma('journal_mode = WAL')
+  // WAL 模式下的官方推荐档位：掉电最多丢最后一个事务，不会损坏数据库文件
+  db.pragma('synchronous = NORMAL')
   migrate(db)
   return db
 }

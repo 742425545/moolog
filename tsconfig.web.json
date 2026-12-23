@@ -13,7 +13,7 @@
     "jsx": "preserve",
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "outDir": "out/tsconfig.web.tsbuildinfo"
+    "tsBuildInfoFile": "node_modules/.tmp/tsconfig.web.tsbuildinfo"
   },
   "include": [
     "src/renderer/src/**/*.ts",

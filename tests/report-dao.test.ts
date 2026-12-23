@@ -4,7 +4,17 @@
  */
 import { describe, expect, it, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
-import { deleteReport, getReport, listReports, migrate, monthlyOvertimeStats, overtimeByMonth, overtimeSummary, saveReport } from '../src/main/db/report'
+import {
+  deleteReport,
+  getReport,
+  listReports,
+  migrate,
+  monthlyOvertimeStats,
+  overtimeByMonth,
+  overtimeSummary,
+  recomputeDayTypes,
+  saveReport
+} from '../src/main/db/report'
 import type { ReportSaveRequest } from '../src/shared/types'
 
 let db: Database.Database
@@ -95,6 +105,44 @@ describe('报表 DAO', () => {
     expect(s.total).toBe(6.5)
     expect(s.workday).toBe(1.5)
     expect(s.weekendHoliday).toBe(5)
+  })
+
+  it('月度统计：12 月正确跨年、非法年月返回零值', () => {
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 1, periodStart: '2026-12-31', periodEnd: '2026-12-31' }))
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 2, periodStart: '2027-01-01', periodEnd: '2027-01-01' }))
+    expect(monthlyOvertimeStats(db, '2026-12')).toEqual({ count: 1, total: 1, workday: 1, weekendHoliday: 0 })
+    expect(monthlyOvertimeStats(db, '2027-01')).toEqual({ count: 1, total: 2, workday: 2, weekendHoliday: 0 })
+    expect(monthlyOvertimeStats(db, '2026-13')).toEqual({ count: 0, total: 0, workday: 0, weekendHoliday: 0 })
+    expect(monthlyOvertimeStats(db, 'oops')).toEqual({ count: 0, total: 0, workday: 0, weekendHoliday: 0 })
+  })
+
+  it('按日历批量修正日报日期类型：dryRun 只统计，执行后幂等', () => {
+    saveReport(db, daily({ dayType: 'workday', periodStart: '2026-12-12', periodEnd: '2026-12-12' })) // 周六 → 应为休息日
+    saveReport(db, daily({ dayType: 'weekend', periodStart: '2026-12-14', periodEnd: '2026-12-14' })) // 周一 → 应为工作日
+    saveReport(db, daily({ dayType: 'weekend', periodStart: '2026-12-13', periodEnd: '2026-12-13' })) // 周日 → 保持不变
+    const cal = { holidays: new Set<string>(), workdays: new Set<string>() }
+    expect(recomputeDayTypes(db, cal, { dryRun: true })).toBe(2)
+    // dryRun 不落库
+    const before = listReports(db, { type: 'daily', page: 1, pageSize: 10 }).items
+    expect(before.find((r) => r.periodStart === '2026-12-12')?.dayType).toBe('workday')
+    // 正式执行
+    expect(recomputeDayTypes(db, cal)).toBe(2)
+    const after = listReports(db, { type: 'daily', page: 1, pageSize: 10 }).items
+    expect(after.find((r) => r.periodStart === '2026-12-12')?.dayType).toBe('weekend')
+    expect(after.find((r) => r.periodStart === '2026-12-14')?.dayType).toBe('workday')
+    expect(after.find((r) => r.periodStart === '2026-12-13')?.dayType).toBe('weekend')
+    // 幂等：再跑无目标
+    expect(recomputeDayTypes(db, cal)).toBe(0)
+  })
+
+  it('按日历批量修正：调休补班优先于节假日，可同步重算加班', () => {
+    // 2026-12-12 是周六，同时登记为法定节假日与调休补班日 → 补班优先识别为工作日
+    saveReport(db, daily({ dayType: 'weekend', workHours: 10, overtimeHours: 10, periodStart: '2026-12-12', periodEnd: '2026-12-12' }))
+    const cal = { holidays: new Set(['2026-12-12']), workdays: new Set(['2026-12-12']) }
+    expect(recomputeDayTypes(db, cal, { recomputeOvertime: true })).toBe(1)
+    const r = listReports(db, { type: 'daily', page: 1, pageSize: 10 }).items[0]
+    expect(r.dayType).toBe('workday') // 补班日优先
+    expect(r.overtimeHours).toBe(2) // 重算加班 = 工时 10 − 8
   })
 
   it('加班汇总：可选范围过滤 + 三桶分计 + 工时合计', () => {

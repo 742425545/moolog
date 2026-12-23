@@ -7,12 +7,12 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, FolderOpened } from '@element-plus/icons-vue'
 import CowMark from '../components/CowMark.vue'
+import { useActivateRefresh } from '../composables/useActivateRefresh'
 import { DEFAULT_SETTINGS } from '@shared/settings'
-import { defaultOvertime, monthlyToHourly } from '@shared/overtime'
-import { parseDateSet, resolveDayType } from '@shared/holiday'
+import { monthlyToHourly } from '@shared/overtime'
 import { toPlain } from '../utils/plain'
 import { version } from '../../../../package.json'
-import type { AiProtocol, AiSettings, AppearanceSettings, BackupSettings, BackupStatus, CompatSettings, DailyTemplateSettings, HolidayCalendarSettings, PromptSettings, ReminderSettings, Report, StatsSettings } from '@shared/types'
+import type { AiProtocol, AiSettings, AppearanceSettings, BackupSettings, BackupStatus, CompatSettings, DailyTemplateSettings, HolidayCalendarSettings, PromptSettings, ReminderSettings, StatsSettings } from '@shared/types'
 
 /* ---- 分类导航 ---- */
 const activeTab = ref<'appearance' | 'ai' | 'stats' | 'daily' | 'data' | 'about'>('appearance')
@@ -130,7 +130,8 @@ async function saveHolidayCfg(): Promise<void> {
 }
 
 /**
- * 按当前日历批量修正已有日报：先保存编辑中的日历 → 全量取日报算出需修正的篇数 → 让用户选修正方式 → 逐条更新。
+ * 按当前日历批量修正已有日报：先保存编辑中的日历 → 主进程统计需修正篇数（dryRun）→
+ * 让用户选修正方式 → 主进程单事务批量更新（旧实现逐条 IPC 循环要 N 次往返，中途失败还会留下半修正状态）。
  * 只翻日期类型不重算加班会算错（补班日的 8 小时仍按加班计、真正的节假日反而漏算），
  * 所以提供「改类型并重算加班」：工作日加班 = 工时 − 8，休息日 / 节假日加班 = 全部工时。
  */
@@ -138,22 +139,12 @@ async function applyHolidayToExisting(): Promise<void> {
   holidayBusy.value = true
   try {
     await window.moolog.settings.save('holidayCalendar', toPlain(holidayCfg.value))
-    const cal = { holidays: parseDateSet(holidayCfg.value.holidays), workdays: parseDateSet(holidayCfg.value.workdays) }
-    const targets: Report[] = []
-    let page = 1
-    for (;;) {
-      const res = await window.moolog.report.list({ type: 'daily', page, pageSize: 200 })
-      for (const r of res.items) {
-        if (r.dayType !== resolveDayType(r.periodStart, cal)) targets.push(r)
-      }
-      if (page * 200 >= res.total) break
-      page++
-    }
-    if (!targets.length) return void ElMessage.info('没有需要修正的日报')
+    const count = await window.moolog.report.recomputeDayTypes(holidayCfg.value.holidays, holidayCfg.value.workdays, { dryRun: true })
+    if (!count) return void ElMessage.info('没有需要修正的日报')
     let recompute: boolean
     try {
       await ElMessageBox.confirm(
-        `将按日历修正 ${targets.length} 篇日报的日期类型。\n「重算加班」会把它们的加班时长改为默认规则：工作日 = 工时 − 8，休息日 / 节假日 = 全部工时。`,
+        `将按日历修正 ${count} 篇日报的日期类型。\n「重算加班」会把它们的加班时长改为默认规则：工作日 = 工时 − 8，休息日 / 节假日 = 全部工时。`,
         '修正确认',
         { type: 'warning', confirmButtonText: '改类型并重算加班', cancelButtonText: '仅改日期类型', distinguishCancelAndClose: true }
       )
@@ -162,15 +153,8 @@ async function applyHolidayToExisting(): Promise<void> {
       if (action !== 'cancel') return // 右上角关闭 / Esc：放弃本次修正
       recompute = false
     }
-    for (const r of targets) {
-      const dayType = resolveDayType(r.periodStart, cal)
-      await window.moolog.report.save({
-        ...toPlain(r),
-        dayType,
-        overtimeHours: recompute ? defaultOvertime(dayType, r.workHours) : r.overtimeHours
-      })
-    }
-    ElMessage.success(`已修正 ${targets.length} 篇日报的日期类型${recompute ? '并重算加班时长' : ''}`)
+    await window.moolog.report.recomputeDayTypes(holidayCfg.value.holidays, holidayCfg.value.workdays, { recomputeOvertime: recompute })
+    ElMessage.success(`已修正 ${count} 篇日报的日期类型${recompute ? '并重算加班时长' : ''}`)
   } finally {
     holidayBusy.value = false
   }
@@ -179,7 +163,7 @@ async function applyHolidayToExisting(): Promise<void> {
 /* ---- 自动备份 ---- */
 const backupCfg = ref<BackupSettings>({ ...DEFAULT_SETTINGS.backup })
 /** 备份目录展示（空 = 默认目录） */
-const backupDirDisplay = computed(() => backupCfg.value.dir.trim() || `${dataPath.value}\\backups`)
+const backupDirDisplay = computed(() => backupCfg.value.dir.trim() || `${dataPath.value}/backups`)
 /** 最近一次自动备份状态（成功时间 / 失败原因） */
 const backupStatus = ref<BackupStatus>({ lastAt: '', lastError: '' })
 
@@ -240,21 +224,38 @@ async function onExportMd(): Promise<void> {
   }
 }
 
-onMounted(async () => {
-  appearance.value = await window.moolog.settings.get('appearance')
+/** 拉取设置页全部数据（挂载与 keep-alive 回到本页共用：口径在加班统计页也能改，回来不能显示旧值） */
+async function loadAll(): Promise<void> {
+  // 并行拉取全部设置与状态（11 个串行 await 会拖慢设置页首开）
+  const [appearanceV, aiV, promptV, statsV, reminderV, tplV, backupV, holidayV, statusV, compatV, pathV] = await Promise.all([
+    window.moolog.settings.get('appearance'),
+    window.moolog.settings.get('ai'),
+    window.moolog.settings.get('prompt'),
+    window.moolog.settings.get('stats'),
+    window.moolog.settings.get('reminder'),
+    window.moolog.settings.get('dailyTemplate'),
+    window.moolog.settings.get('backup'),
+    window.moolog.settings.get('holidayCalendar'),
+    window.moolog.data.backupStatus(),
+    window.moolog.app.compat(),
+    window.moolog.app.dataPath()
+  ])
+  appearance.value = appearanceV
   document.documentElement.dataset.theme = appearance.value.theme
   document.body.dataset.layout = appearance.value.layout
-  ai.value = await window.moolog.settings.get('ai')
-  prompt.value = await window.moolog.settings.get('prompt')
-  statsCfg.value = await window.moolog.settings.get('stats')
-  reminder.value = await window.moolog.settings.get('reminder')
-  tpl.value = await window.moolog.settings.get('dailyTemplate')
-  backupCfg.value = await window.moolog.settings.get('backup')
-  holidayCfg.value = await window.moolog.settings.get('holidayCalendar')
-  backupStatus.value = await window.moolog.data.backupStatus()
-  compat.value = await window.moolog.app.compat()
-  dataPath.value = await window.moolog.app.dataPath()
-})
+  ai.value = aiV
+  prompt.value = promptV
+  statsCfg.value = statsV
+  reminder.value = reminderV
+  tpl.value = tplV
+  backupCfg.value = backupV
+  holidayCfg.value = holidayV
+  backupStatus.value = statusV
+  compat.value = compatV
+  dataPath.value = pathV
+}
+onMounted(() => void loadAll())
+useActivateRefresh(() => void loadAll())
 </script>
 
 <template>
@@ -438,7 +439,8 @@ onMounted(async () => {
         <section v-if="activeTab === 'data'" class="settings-section">
           <h3>数据与备份</h3>
           <p class="sec-desc">不依赖云端，不需要数据库服务。你写下的每一个字都归你所有。</p>
-          <div class="path-box">🗄 {{ dataPath }}\moolog.db</div>
+          <!-- 路径分隔符统一用 /：跨平台显示一致（Windows 下两种分隔符资源管理器都认） -->
+          <div class="path-box">🗄 {{ dataPath }}/moolog.db</div>
           <div class="data-actions" style="display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap">
             <el-button :icon="Download" :loading="dataBusy" @click="onBackup">备份数据库</el-button>
             <el-button :icon="FolderOpened" :loading="dataBusy" @click="onExportMd">导出全部 Markdown</el-button>
@@ -469,7 +471,7 @@ onMounted(async () => {
               </el-form-item>
             </div>
           </el-form>
-          <div class="path-box">🗂 {{ backupDirDisplay }}\moolog-YYYYMMDD.db</div>
+          <div class="path-box">🗂 {{ backupDirDisplay }}/moolog-YYYYMMDD.db</div>
           <div style="font-size: 12px; margin-top: 8px; color: var(--text-muted)">
             上次自动备份：{{ backupStatus.lastAt || '尚未备份' }}
             <span v-if="backupStatus.lastError" style="color: var(--danger)"> · 失败：{{ backupStatus.lastError }}</span>

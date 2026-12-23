@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseType } from './db/types'
 import {
+  recomputeDayTypes,
   getReport,
   listReports,
   saveReport,
@@ -23,6 +24,7 @@ import { buildReportDocx } from './services/export-word'
 import { backupDatabase, exportAllMarkdown, getBackupStatus, restoreFromBackup } from './services/data'
 import { readCompat, writeCompat } from './services/compat'
 import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
+import { parseDateSet } from '@shared/holiday'
 import { DEFAULT_SETTINGS, type SettingsKey, type SettingsMap } from '@shared/settings'
 import type {
   AiGenerateRequest,
@@ -62,6 +64,66 @@ function assertSettingsKey(key: unknown): asserts key is SettingsKey {
   if (typeof key !== 'string' || !Object.hasOwn(DEFAULT_SETTINGS, key)) throw new Error(`未知的设置项：${String(key)}`)
 }
 
+/** HH:mm 校验正则（下班提醒时间 / 备份时间共用） */
+const HHMM_RE = /^(?:[01]?\d|2[0-3]):[0-5]\d$/
+
+/** 候选值白名单校验：返回错误文案或 null（通过） */
+function oneOf(v: unknown, allowed: readonly string[], name: string): string | null {
+  return allowed.includes(v as string) ? null : `「${name}」的取值不合法`
+}
+
+/**
+ * 设置值运行时校验（settings:save 的 IPC 边界，与报表保存同口径——渲染层控件不可信：
+ * 脏的备份时间 / 保留份数会让后台调度器每 30 秒抛一次错）。返回错误文案，null 表示通过。
+ */
+function validateSetting(key: SettingsKey, v: unknown): string | null {
+  const o = (v ?? {}) as Record<string, unknown>
+  const str = (name: string, max = 2000): string | null =>
+    typeof o[name] === 'string' && (o[name] as string).length <= max ? null : `「${name}」应为不超过 ${max} 字的文本`
+  const num = (name: string, min: number, max: number): string | null => {
+    const n = o[name] as unknown
+    return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max ? null : `「${name}」需为 ${min}~${max} 之间的数字`
+  }
+  const int = (name: string, min: number, max: number): string | null => {
+    const n = o[name] as unknown
+    return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max ? null : `「${name}」需为 ${min}~${max} 之间的整数`
+  }
+  const bool = (name: string): string | null => (typeof o[name] === 'boolean' ? null : `「${name}」应为开关值`)
+  const time = (name: string, allowEmpty: boolean): string | null => {
+    const t = o[name] as unknown
+    if (t === '' && allowEmpty) return null
+    return typeof t === 'string' && HHMM_RE.test(t) ? null : `「${name}」应为 HH:mm 格式（24 小时制）`
+  }
+  switch (key) {
+    case 'ai':
+      return oneOf(o.protocol, ['openai', 'anthropic', 'gemini'], '接口协议') ?? str('baseUrl') ?? str('apiKey') ?? str('model')
+    case 'appearance':
+      return (
+        oneOf(o.theme, ['light', 'dark', 'cream', 'green'], '主题') ??
+        oneOf(o.layout, ['sidebar', 'topnav'], '界面布局') ??
+        oneOf(o.listStyle, ['table', 'timeline', 'split'], '列表风格')
+      )
+    case 'prompt':
+      return str('extra', 4000)
+    case 'stats': {
+      const m = (o.multiplier ?? {}) as Record<string, unknown>
+      const rate = (k: string): string | null => {
+        const n = m[k] as unknown
+        return typeof n === 'number' && Number.isFinite(n) && n >= 0.1 && n <= 10 ? null : `「multiplier.${k}」倍率需为 0.1~10 之间的数字`
+      }
+      return num('monthlySalary', 0, 10_000_000) ?? rate('workday') ?? rate('weekend') ?? rate('holiday')
+    }
+    case 'reminder':
+      return bool('enabled') ?? time('offWorkTime', false)
+    case 'dailyTemplate':
+      return str('content', 20_000)
+    case 'backup':
+      return bool('enabled') ?? int('keepCount', 1, 365) ?? str('dir', 500) ?? time('time', true)
+    case 'holidayCalendar':
+      return str('holidays', 100_000) ?? str('workdays', 100_000)
+  }
+}
+
 /** 注册全部 IPC handler（应用启动时调用一次） */
 export function registerIpc(db: DatabaseType): void {
   /* ---- 报表 CRUD ---- */
@@ -82,6 +144,16 @@ export function registerIpc(db: DatabaseType): void {
   })
   ipcMain.handle('report:delete', (_e, id: number) => deleteReport(db, requireId(id)))
   ipcMain.handle('report:overtime-stats', (_e, yearMonth: string) => monthlyOvertimeStats(db, yearMonth))
+  // 按节假日日历批量修正已有日报（设置页用）：主进程单事务完成；dryRun 只统计不落库
+  ipcMain.handle('report:recomputeDayTypes', (_e, holidays: unknown, workdays: unknown, opts: unknown) => {
+    if (typeof holidays !== 'string' || typeof workdays !== 'string') throw new Error('日历参数不合法')
+    const o = (opts ?? {}) as { dryRun?: unknown; recomputeOvertime?: unknown }
+    return recomputeDayTypes(
+      db,
+      { holidays: parseDateSet(holidays), workdays: parseDateSet(workdays) },
+      { dryRun: o.dryRun === true, recomputeOvertime: o.recomputeOvertime === true }
+    )
+  })
 
   /* ---- 设置：按 key 读写（默认值由 shared/settings 统一补齐；AI 密钥加解密单独处理） ---- */
   ipcMain.handle('settings:get', (_e, key: SettingsKey): SettingsMap[SettingsKey] => {
@@ -90,6 +162,8 @@ export function registerIpc(db: DatabaseType): void {
   })
   ipcMain.handle('settings:save', (_e, key: SettingsKey, v: unknown): void => {
     assertSettingsKey(key)
+    const invalid = validateSetting(key, v)
+    if (invalid) throw new Error(invalid)
     if (key === 'ai') writeAiSettings(db, v as AiSettings)
     else setSetting(db, key, v as SettingsMap[typeof key])
   })

@@ -2,7 +2,7 @@
  * MooLog 主题：与 HTML 原型一致的品牌视觉（草原放牛为默认）
  * 1) 四套主题的 CSS 变量表：默认值写在 :root（首帧即正确主题，不闪错色），
  *    其余主题用 :root[data-theme] 覆盖——必须挂在根元素上：下方 Element Plus 桥接变量
- *    以及 Element Plus 自身的派生变量都在 :root 声明并「就地解析」，主题若挂在 body 上，
+ *    以及 Element Plus 自身的派生变量都挂在根元素上声明并「就地解析」，主题若挂在 body 上，
  *    根元素解析时用到的永远是默认主题的值（按钮、输入框就不会跟着换主题）
  * 2) Element Plus 变量桥接（EP 组件自动跟随主题）
  * 3) 品牌布局样式（深林绿侧栏、杂志式页头、统计卡等）
@@ -25,8 +25,13 @@
   --radius: 10px;
   --shadow-card: 0 4px 20px rgba(16, 24, 40, .035);
   --shadow-pop: 0 10px 28px rgba(16, 24, 40, .14), 0 4px 10px rgba(16, 24, 40, .08);
+}
 
-  /* Element Plus 变量桥接 */
+/* Element Plus 变量桥接（EP 组件跟随四套主题）。
+   选择器用 html:root 而非 :root：按需引入下，EP 组件样式（base.css / el-var.css 等
+   在 :root 上定义默认色板）可能随懒加载路由块晚于本文件加载，同特异性时后者胜；
+   加一层类型选择器后，无论加载顺序如何主题桥接都压过 EP 默认色板 */
+html:root {
   --el-color-primary: var(--primary);
   --el-color-primary-light-3: color-mix(in srgb, var(--primary) 70%, #fff);
   --el-color-primary-light-5: color-mix(in srgb, var(--primary) 50%, #fff);

@@ -1,10 +1,14 @@
 /**
  * AI 生成服务：多协议流式生成（openai 兼容 / anthropic / gemini），
- * 请求构造与 SSE 解析分离（sse.ts 纯模块），增量文本经回调推送。
+ * 素材预算（ai-material.ts）与 SSE 解析（sse.ts）各自独立为纯模块，本文件只做请求构造与流式消费。
+ * 出网请求走 Electron net.fetch（Chromium 网络栈：跟随系统代理与系统证书），
+ * 建连与流式阶段各有看门狗超时，连接挂起 / 流停摆不会永远「生成中」。
  */
+import { net } from 'electron'
 import { listDailyMaterial } from '../db/report'
 import type { DatabaseType } from '../db/types'
 import { REPORT_TYPE_LABEL } from '@shared/labels'
+import { capMaterial } from './ai-material'
 import { consumeSse } from './sse'
 import type { AiGenerateRequest, AiProtocol, AiSettings, PromptSettings } from '@shared/types'
 
@@ -16,49 +20,12 @@ export type StreamCallback = (event: {
   notice?: string
 }) => void
 
-/** 素材条目（listDailyMaterial 返回结构） */
-interface DailyMaterial {
-  date: string
-  title: string
-  content: string
-  workHours: number
-  overtimeHours: number
-}
-
-/** 单篇素材正文的截断上限（字符）：超长的日报只取开头，保证多篇素材都能进上下文 */
-const PER_DAILY_CAP = 1200
-/** 素材正文的总预算（字符）：半年报/年报素材可达几十万字，超预算时省略最早的若干天 */
-const MATERIAL_BUDGET = 60_000
 /** 日报手动粘贴素材的截断上限（字符）：防止单次粘贴的 Git 全量日志撑爆上下文 */
 const EXTRA_MATERIAL_CAP = 20_000
-
-/**
- * 素材预算控制：单篇超长截断（文末加省略标注）；总量超预算时从最早一天起整篇省略
- * （最新一篇无论如何保留，避免素材为空）。返回省略与截断信息供 prompt 说明。
- */
-export function capMaterial(
-  material: DailyMaterial[],
-  budget = MATERIAL_BUDGET,
-  perCap = PER_DAILY_CAP
-): { kept: DailyMaterial[]; omittedCount: number; anyTruncated: boolean } {
-  let anyTruncated = false
-  const capped = material.map((m) => {
-    if (m.content.length <= perCap) return m
-    anyTruncated = true
-    return { ...m, content: `${m.content.slice(0, perCap)}\n（……正文过长已截断）` }
-  })
-  // 从最新往回收，装不下的最早若干天整篇省略
-  const keptDesc: DailyMaterial[] = []
-  let used = 0
-  for (let i = capped.length - 1; i >= 0; i--) {
-    const m = capped[i]
-    if (used + m.content.length > budget && keptDesc.length > 0) break
-    used += m.content.length
-    keptDesc.push(m)
-  }
-  const kept = keptDesc.reverse()
-  return { kept, omittedCount: material.length - kept.length, anyTruncated }
-}
+/** 生成请求的建连超时：从发请求到拿到响应头（毫秒） */
+const CONNECT_TIMEOUT_MS = 30_000
+/** 流式阶段的空闲超时：连续没有任何数据（含心跳）达到该时长即自动中止（毫秒） */
+const STREAM_IDLE_TIMEOUT_MS = 120_000
 
 /** 构建系统提示：汇报助手角色 + 输出结构 + 用户默认 prompt + 领导要求约束 */
 function buildSystemPrompt(req: AiGenerateRequest, promptSettings: PromptSettings): string {
@@ -205,9 +172,23 @@ export async function generateReport(
 
   const controller = new AbortController()
   activeControllers.set(requestId, controller)
+  // 看门狗：超时中止时记下原因——abort 之后异常一律以 AbortError 面目抛出，需借此区分「超时」与「用户取消」
+  let timeoutMessage = ''
+  let watchdog: ReturnType<typeof setTimeout> | undefined
+  const armWatchdog = (ms: number, message: string): void => {
+    if (watchdog) clearTimeout(watchdog)
+    watchdog = setTimeout(() => {
+      timeoutMessage = message
+      controller.abort()
+    }, ms)
+  }
+  /** 流式阶段的空闲看门狗：进入流时上膛，之后每收到一行数据（含心跳注释）重新计时 */
+  const armIdleWatchdog = (): void =>
+    armWatchdog(STREAM_IDLE_TIMEOUT_MS, `生成中断：连续 ${STREAM_IDLE_TIMEOUT_MS / 1000} 秒没有收到任何数据，已自动停止，可重试`)
   try {
     const { url, headers, body } = buildChatRequest(ai, buildSystemPrompt(req, promptSettings), text, true)
-    const resp = await fetch(url, { method: 'POST', headers, body, signal: controller.signal })
+    armWatchdog(CONNECT_TIMEOUT_MS, '连接超时（30 秒）：服务地址不通或需要代理')
+    const resp = await net.fetch(url, { method: 'POST', headers, body, signal: controller.signal })
     if (!resp.ok || !resp.body) {
       const detail = redact(await resp.text().catch(() => ''), secret)
       onEvent({ kind: 'error', message: `模型服务返回 ${resp.status}：${detail.slice(0, 200) || '无详细信息'}` })
@@ -222,15 +203,18 @@ export async function generateReport(
       return
     }
 
-    const { truncated } = await consumeSse(resp.body, ai.protocol, (delta) => onEvent({ kind: 'chunk', text: delta }))
+    armIdleWatchdog()
+    const { truncated } = await consumeSse(resp.body, ai.protocol, (delta) => onEvent({ kind: 'chunk', text: delta }), armIdleWatchdog)
     onEvent({
       kind: 'done',
       notice: truncated ? '输出已达模型长度上限被截断；如需完整内容，可分时间段生成或在补充要求里压缩篇幅' : undefined
     })
   } catch (err) {
-    if ((err as Error).name === 'AbortError') onEvent({ kind: 'error', message: '已取消生成' })
+    if (timeoutMessage) onEvent({ kind: 'error', message: timeoutMessage })
+    else if (controller.signal.aborted) onEvent({ kind: 'error', message: '已取消生成' })
     else onEvent({ kind: 'error', message: `请求失败：${(err as Error).message}` })
   } finally {
+    if (watchdog) clearTimeout(watchdog)
     activeControllers.delete(requestId)
   }
 }
@@ -248,7 +232,7 @@ export async function testConnection(ai: AiSettings): Promise<{ ok: boolean; mes
   try {
     const secret = cleanText(ai.apiKey)
     const { url, headers, body } = buildChatRequest(ai, 'ping', 'ping', false)
-    const resp = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(15000) })
+    const resp = await net.fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(15000) })
     const text = redact(await resp.text().catch(() => ''), secret)
     // HTTP 层通过 + 响应体符合协议特征 才算成功（部分网关对错误也返回 200）
     let parsed: Record<string, unknown> = {}

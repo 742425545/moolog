@@ -8,6 +8,8 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Calendar, DataLine, PieChart, Setting, TrendCharts, Document, Sunny, EditPen, Trophy, Collection } from '@element-plus/icons-vue'
+import { ElConfigProvider } from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import CowMark from './components/CowMark.vue'
 import { REPORT_TYPES, fmtDate } from './config/reports'
 import { version } from '../../../package.json'
@@ -18,6 +20,8 @@ const router = useRouter()
 
 /** 当前激活的列表类型（用于菜单高亮） */
 const activeType = computed(() => (route.name === 'list' ? String(route.params.type ?? 'daily') : ''))
+/** keep-alive 缓存的视图：返回时保住页码 / 筛选 / 当前标签页；数据新鲜度由各视图的 onActivated 刷新兜底 */
+const CACHED_VIEWS = ['ReportList', 'StatsView', 'SettingsView']
 /** 正在写 / 编辑日报时高亮「写日报」（动作入口），而不是「日报」列表 */
 const isWritingDaily = computed(() => route.name === 'edit' && route.params.type === 'daily')
 const isSettings = computed(() => route.name === 'settings')
@@ -47,6 +51,9 @@ async function goToday(): Promise<void> {
 </script>
 
 <template>
+  <!-- ElConfigProvider 无包装 DOM（renderSlot 直出插槽）；中文 locale 覆盖模板组件
+       （日期面板月份 / 星期名等），命令式 ElMessage / ElMessageBox 经模块级 globalConfig 回退同样生效 -->
+  <el-config-provider :locale="zhCn">
   <div class="app-shell">
     <!-- 顶部导航（layout=topnav 时显示；「汇报」分组标题在此布局下隐藏，故每项名称都需自解释） -->
     <header class="topnav">
@@ -115,8 +122,13 @@ async function goToday(): Promise<void> {
 
     <main class="main-area">
       <div class="view-wrap">
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <keep-alive :include="CACHED_VIEWS">
+            <component :is="Component" />
+          </keep-alive>
+        </router-view>
       </div>
     </main>
   </div>
+  </el-config-provider>
 </template>

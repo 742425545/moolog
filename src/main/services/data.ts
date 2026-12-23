@@ -1,5 +1,7 @@
 /**
  * 数据服务：数据库文件备份（手动 / 每日自动 / 还原）与全量 Markdown 导出。
+ * 备份统一走 SQLite VACUUM INTO：快照自带事务一致性（checkpoint+复制在两步之间落进
+ * WAL 的写入会丢），顺带压实文件，且无需先收紧 WAL。
  * 还原流程：校验备份可用 → 还原前快照防呆 → 先落临时文件再关库换文件（把不可逆窗口压到一次 rename）→ 自动重启。
  */
 import fs from 'node:fs'
@@ -30,6 +32,11 @@ function ensureBackupDir(settings: { dir: string }): string {
 /** 最近一次已记录的失败原因（调度器每 30 秒轮询，同一错误只记录一次，不刷屏） */
 let lastLoggedError = ''
 
+/** 自动备份失败后的重试间隔（毫秒）：失败后不再跟着 30 秒轮询硬撞，隔 10 分钟再试 */
+const BACKUP_RETRY_INTERVAL_MS = 10 * 60_000
+/** 上次自动备份失败的时刻（0 = 无失败记录；成功后清零） */
+let lastBackupFailureAt = 0
+
 /** 记录自动备份运行状态（设置页展示；失败同时写主进程日志） */
 function recordBackupStatus(db: DatabaseType, lastError = ''): void {
   if (lastError && lastError === lastLoggedError) return
@@ -43,6 +50,14 @@ function recordBackupStatus(db: DatabaseType, lastError = ''): void {
 }
 
 /**
+ * 生成数据库一致性快照（VACUUM INTO）。
+ * 目标文件必须不存在（SQLite 语义），由调用方负责判重 / 清理；路径中的单引号按 SQL 字面量转义。
+ */
+function vacuumInto(db: DatabaseType, target: string): void {
+  db.exec(`VACUUM INTO '${target.replaceAll("'", "''")}'`)
+}
+
+/**
  * 每日自动备份（满足条件时执行一次）：启用 && 今天未备份 && 已到备份时间（空=启动即备份）。
  * 文件名 moolog-YYYYMMDD.db 判重；超出保留份数删最旧的。失败记录状态与日志（不再完全静默）。
  */
@@ -53,14 +68,17 @@ export function runDailyBackupIfNeeded(db: DatabaseType, settings: BackupSetting
     const target = path.join(backupDirOf(settings), `moolog-${toDateStr(new Date()).replace(/-/g, '')}.db`)
     if (fs.existsSync(target)) return
     if (!dueForDailyRun(settings.time, new Date())) return
+    // 刚失败过：歇一会儿再试（备份盘未就绪 / 目录被占时不至于每 30 秒刷一次错误）
+    if (Date.now() - lastBackupFailureAt < BACKUP_RETRY_INTERVAL_MS) return
     const dir = ensureBackupDir(settings)
-    db.pragma('wal_checkpoint(TRUNCATE)')
-    fs.copyFileSync(db.name, target)
+    vacuumInto(db, target)
+    lastBackupFailureAt = 0
     for (const old of selectExpiredBackups(fs.readdirSync(dir), settings.keepCount)) {
       fs.unlinkSync(path.join(dir, old))
     }
     recordBackupStatus(db)
   } catch (err) {
+    lastBackupFailureAt = Date.now()
     recordBackupStatus(db, (err as Error).message)
   }
 }
@@ -134,8 +152,8 @@ export async function restoreFromBackup(db: DatabaseType, win: BrowserWindow | n
     const stamp = new Date()
     const t = `${pad2(stamp.getHours())}${pad2(stamp.getMinutes())}${pad2(stamp.getSeconds())}`
     const snap = path.join(ensureBackupDir(settings), `moolog-before-restore-${toDateStr(stamp).replace(/-/g, '')}-${t}.db`)
-    db.pragma('wal_checkpoint(TRUNCATE)')
-    fs.copyFileSync(db.name, snap)
+    if (fs.existsSync(snap)) fs.rmSync(snap) // 同秒内重试：VACUUM INTO 要求目标不存在
+    vacuumInto(db, snap)
     fs.copyFileSync(file, incoming)
     db.close()
     for (const suffix of ['-wal', '-shm']) {
@@ -180,7 +198,7 @@ function safeName(name: string): string {
 const pad2 = (n: number): string => String(n).padStart(2, '0')
 
 /**
- * 备份数据库：WAL 模式下先执行 checkpoint 收紧日志，再复制 db 文件到用户选择的位置。
+ * 备份数据库：VACUUM INTO 生成一致性快照（无需先收紧 WAL）写到用户选择的位置。
  * 用户取消返回 canceled=true。
  */
 export async function backupDatabase(db: DatabaseType, win: BrowserWindow | null): Promise<IpcResult<string>> {
@@ -191,9 +209,14 @@ export async function backupDatabase(db: DatabaseType, win: BrowserWindow | null
     filters: [{ name: 'SQLite 数据库', extensions: ['db'] }]
   })
   if (canceled || !filePath) return { ok: false, error: '已取消', canceled: true }
-  db.pragma('wal_checkpoint(TRUNCATE)') // 把 WAL 日志合并进主文件，保证备份完整
-  fs.copyFileSync(db.name, filePath)
-  return { ok: true, value: filePath }
+  try {
+    // 保存框已确认覆盖；VACUUM INTO 要求目标不存在，先清掉旧文件
+    if (fs.existsSync(filePath)) fs.rmSync(filePath)
+    vacuumInto(db, filePath)
+    return { ok: true, value: filePath }
+  } catch (err) {
+    return { ok: false, error: `备份失败：${(err as Error).message}`, canceled: false }
+  }
 }
 
 /**

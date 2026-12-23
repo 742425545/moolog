@@ -12,6 +12,7 @@ import { fmtHours, statsRanges } from '../config/reports'
 import { DEFAULT_SETTINGS } from '@shared/settings'
 import { monthlyToHourly } from '@shared/overtime'
 import { toPlain } from '../utils/plain'
+import { useActivateRefresh } from '../composables/useActivateRefresh'
 import type { MonthlyOvertime, OvertimeSummary, StatsSettings } from '@shared/types'
 
 const router = useRouter()
@@ -34,11 +35,16 @@ const rangeArgs = computed<{ from?: string; to?: string }>(() => {
   return { from: r.from, to: r.to }
 })
 
+/** 请求序号：快速切换范围时只认最后一次请求的结果（防旧响应乱序覆盖） */
+let loadSeq = 0
+
 async function load(): Promise<void> {
+  const seq = ++loadSeq
   const [s, m] = await Promise.all([
     window.moolog.stats.summary(rangeArgs.value.from, rangeArgs.value.to),
     window.moolog.stats.byMonth(rangeArgs.value.from, rangeArgs.value.to)
   ])
+  if (seq !== loadSeq) return
   summary.value = s
   months.value = m
 }
@@ -91,10 +97,13 @@ function fmtMoney(n: number): string {
   return n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-onMounted(async () => {
+/** 首次挂载与 keep-alive 回到本页共用：统计口径（倍率 / 月薪可能在设置页改过）+ 数据 */
+async function refresh(): Promise<void> {
   statsSettings.value = await window.moolog.settings.get('stats')
   await load()
-})
+}
+onMounted(() => void refresh())
+useActivateRefresh(() => void refresh())
 </script>
 
 <template>

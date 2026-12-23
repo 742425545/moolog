@@ -46,6 +46,8 @@ const aiAssisted = ref(false)
 const calendar = ref<HolidayCalendar>({ holidays: new Set(EMPTY_CALENDAR.holidays), workdays: new Set(EMPTY_CALENDAR.workdays) })
 
 /* ---- 本地草稿（防丢） ---- */
+/** 保存中标记：防重复提交（非日报无同日唯一约束，连点会连建两条） */
+const saving = ref(false)
 /** 草稿内容 = 表单字段 */
 interface DraftPayload {
   title: string
@@ -250,9 +252,11 @@ function discardDraft(): void {
 
 /** 保存：校验 → 提交 → 清草稿 → 返回列表 */
 async function save(): Promise<void> {
+  if (saving.value) return
   if (!title.value.trim()) return void ElMessage.warning('请填写标题')
   if (!periodStart.value || (!isDaily.value && !periodEnd.value)) return void ElMessage.warning('请选择日期')
   if (!content.value.trim()) return void ElMessage.warning('请填写正文内容')
+  saving.value = true
   try {
     const r = await window.moolog.report.save({
       id: reportId.value ?? undefined,
@@ -272,6 +276,8 @@ async function save(): Promise<void> {
     await router.push({ name: 'list', params: { type: type.value } })
   } catch (err) {
     ElMessage.error(`保存失败：${(err as Error).message}`)
+  } finally {
+    saving.value = false
   }
 }
 
@@ -560,7 +566,7 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
 
       <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px">
         <el-button @click="back">取消</el-button>
-        <el-button type="primary" @click="save">保存</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
       </div>
     </div>
   </div>

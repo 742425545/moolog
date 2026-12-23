@@ -29,7 +29,10 @@ const api = {
     remove: (id: number) => ipcRenderer.invoke('report:delete', id) as Promise<boolean>,
     /** 月度加班统计（统计概览条） */
     overtimeStats: (yearMonth: string) =>
-      ipcRenderer.invoke('report:overtime-stats', yearMonth) as Promise<{ count: number; total: number; workday: number; weekendHoliday: number }>
+      ipcRenderer.invoke('report:overtime-stats', yearMonth) as Promise<{ count: number; total: number; workday: number; weekendHoliday: number }>,
+    /** 按节假日日历批量修正已有日报的日期类型（可选重算加班）；dryRun 只统计；返回修正篇数 */
+    recomputeDayTypes: (holidays: string, workdays: string, opts: { dryRun?: boolean; recomputeOvertime?: boolean }) =>
+      ipcRenderer.invoke('report:recomputeDayTypes', holidays, workdays, opts) as Promise<number>
   },
   /** 设置读写（按 key 泛型取值，主进程自动补默认值） */
   settings: {

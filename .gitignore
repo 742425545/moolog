@@ -29,6 +29,8 @@ tmp/
 # ---------- 工具缓存 ----------
 .playwright-mcp/
 .eslintcache
+.npm-cache/
+node_modules/.tmp/
 
 # ---------- 操作系统 ----------
 .DS_Store

@@ -12,6 +12,8 @@ import type {
   ReportListQuery,
   ReportSaveRequest
 } from '../../shared/types'
+import { resolveDayType, type HolidayCalendar } from '../../shared/holiday'
+import { defaultOvertime } from '../../shared/overtime'
 
 /** 建表 + 列迁移（幂等，可重复执行；老库自动补新列） */
 export function migrate(db: DatabaseType): void {
@@ -163,15 +165,60 @@ export function listDailyMaterial(
 }
 
 /**
+ * 按节假日日历批量修正已有日报的日期类型（设置页「按日历修正已有日报」用）。
+ * dryRun=true 只统计需修正篇数、不落库（确认框展示用）；
+ * recomputeOvertime=true 时同步按默认规则重算加班（工作日 = 工时 − 8，休息日 / 节假日 = 全部工时）。
+ * 单事务一次完成——渲染层逐条 IPC 循环既慢（N 次往返），中途失败还会留下半修正状态。返回受影响篇数。
+ */
+export function recomputeDayTypes(
+  db: DatabaseType,
+  cal: HolidayCalendar,
+  opts: { dryRun?: boolean; recomputeOvertime?: boolean } = {}
+): number {
+  // 一次解析出全部需修正的行及其目标日期类型（过滤与更新共用，不重复解析）
+  const targets: Array<{ id: number; dayType: DayType; workHours: number; overtimeHours: number }> = []
+  const rows = db
+    .prepare(`SELECT id, period_start, day_type, work_hours, overtime_hours FROM report WHERE type = 'daily'`)
+    .all() as Array<{ id: number; period_start: string; day_type: DayType; work_hours: number; overtime_hours: number }>
+  for (const r of rows) {
+    const dayType = resolveDayType(r.period_start, cal)
+    if (dayType !== r.day_type) targets.push({ id: r.id, dayType, workHours: toNum(r.work_hours), overtimeHours: r.overtime_hours })
+  }
+  if (opts.dryRun || targets.length === 0) return targets.length
+  const now = nowStr()
+  const update = db.prepare(`UPDATE report SET day_type = @dayType, overtime_hours = @overtimeHours, updated_at = @now WHERE id = @id`)
+  db.transaction(() => {
+    for (const t of targets) {
+      update.run({
+        id: t.id,
+        dayType: t.dayType,
+        overtimeHours: opts.recomputeOvertime ? defaultOvertime(t.dayType, t.workHours) : t.overtimeHours,
+        now
+      })
+    }
+  })()
+  return targets.length
+}
+
+/**
  * 月度加班统计（统计概览条用）：指定年月内日报篇数与按日期类型的加班合计。
  */
 export function monthlyOvertimeStats(
   db: DatabaseType,
   yearMonth: string // YYYY-MM
 ): { count: number; total: number; workday: number; weekendHoliday: number } {
+  // 月份直接限定 01~12，非法年月（含空串 / 格式错误）统一返回零值
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(yearMonth)
+  if (!m) return { count: 0, total: 0, workday: 0, weekendHoliday: 0 }
+  const year = Number(m[1])
+  const month = Number(m[2])
+  // 范围查询代替 LIKE 'YYYY-MM%'：YYYY-MM-DD 字典序即日期序，且能吃到 (type, period_start) 索引
+  // 区间右开：下月 1 日（12 月跨到次年 1 月）
+  const [nextYear, nextMonth] = month === 12 ? [year + 1, 1] : [year, month + 1]
+  const toExclusive = `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`
   const rows = db
-    .prepare(`SELECT day_type, overtime_hours FROM report WHERE type='daily' AND period_start LIKE ?`)
-    .all(`${yearMonth}%`) as Array<{ day_type: DayType; overtime_hours: number }>
+    .prepare(`SELECT day_type, overtime_hours FROM report WHERE type='daily' AND period_start >= ? AND period_start < ?`)
+    .all(`${m[1]}-${m[2]}-01`, toExclusive) as Array<{ day_type: DayType; overtime_hours: number }>
   let total = 0, workday = 0, weekendHoliday = 0
   for (const r of rows) {
     total += r.overtime_hours

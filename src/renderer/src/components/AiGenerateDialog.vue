@@ -248,7 +248,8 @@ async function adopt(): Promise<void> {
 
     <template v-if="streamText || generating">
       <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 16px 0 8px">生成结果（流式输出，可编辑后再采用）</div>
-      <div ref="streamBox" class="stream-box">{{ streamText }}<span v-if="generating" style="color: #60a5fa">▍</span></div>
+      <!-- 尚无正文输出时给出「思考中」占位：推理型模型（deepseek-reasoner 等）会先长时间静默思考 -->
+      <div ref="streamBox" class="stream-box">{{ streamText }}<span v-if="generating && !streamText" style="color: var(--text-muted)">模型正在阅读素材（长素材与推理型模型需要多想一会儿）…</span><span v-if="generating" style="color: #60a5fa">▍</span></div>
     </template>
 
     <template #footer>

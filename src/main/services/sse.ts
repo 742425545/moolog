@@ -32,13 +32,15 @@ export interface SseResult {
 /**
  * 消费 SSE 响应流：流读尽 / 收到 [DONE] / anthropic message_stop 时返回。
  * 事件可能跨网络分块被拆断，靠 buffer 按行拼接。
+ * onData：每收到一行（含空行与注释心跳）回调一次，供上层做「流空闲」看门狗喂狗。
  * 同时检测各协议的「长度上限截断」信号：openai finish_reason=length、
  * anthropic message_delta.stop_reason=max_tokens、gemini finishReason=MAX_TOKENS。
  */
 export async function consumeSse(
   body: ReadableStream<Uint8Array>,
   protocol: AiProtocol,
-  onDelta: (text: string) => void
+  onDelta: (text: string) => void,
+  onData?: () => void
 ): Promise<SseResult> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8')
@@ -52,6 +54,7 @@ export async function consumeSse(
     const lines = buffer.split('\n')
     buffer = lines.pop() ?? ''
     for (const line of lines) {
+      onData?.() // 任何一行（含空行与 : 注释心跳）都算链路活跃
       const trimmed = line.trim()
       if (!trimmed.startsWith('data:')) continue
       const payload = trimmed.slice(5).trim()

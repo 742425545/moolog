@@ -121,4 +121,16 @@ describe('consumeSse SSE 流解析', () => {
     )
     expect(r.truncated).toBe(true)
   })
+
+  it('onData：每收到一行（含注释心跳与空行）都回调，供看门狗喂狗', async () => {
+    let lines = 0
+    await consumeSse(
+      streamOf(': keep-alive\n\ndata: {"choices":[{"delta":{"content":"A"}}]}\n\n'),
+      'openai',
+      () => undefined,
+      () => lines++
+    )
+    // ': keep-alive' + 空行 + 'data: {...}' + 空行 = 4 行（末尾半行不产出）
+    expect(lines).toBe(4)
+  })
 })

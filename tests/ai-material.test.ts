@@ -1,6 +1,6 @@
 /** AI 素材预算控制单测：单篇截断与总量省略 */
 import { describe, expect, it } from 'vitest'
-import { capMaterial } from '../src/main/services/ai'
+import { capMaterial } from '../src/main/services/ai-material'
 import type { DayType } from '../src/shared/types'
 
 /** 构造一条素材的快捷函数 */

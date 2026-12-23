@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS } from '@shared/settings'
 import AiGenerateDialog from '../components/AiGenerateDialog.vue'
 import TimelineList from '../components/TimelineList.vue'
 import SplitList from '../components/SplitList.vue'
+import { useActivateRefresh } from '../composables/useActivateRefresh'
 import type { AppearanceSettings, DayType, Report, ReportType } from '@shared/types'
 
 const route = useRoute()
@@ -54,8 +55,12 @@ const narrowQuery = window.matchMedia('(max-width: 1100px)')
 const isNarrow = ref(narrowQuery.matches)
 const onNarrowChange = (e: MediaQueryListEvent): void => { isNarrow.value = e.matches }
 
+/** 列表请求序号：快速翻页 / 连续切筛选时只认最后一次请求的结果（防旧响应乱序覆盖） */
+let loadSeq = 0
+
 /** 加载列表数据 */
 async function load(): Promise<void> {
+  const seq = ++loadSeq
   loading.value = true
   try {
     const q = {
@@ -68,19 +73,25 @@ async function load(): Promise<void> {
       pageSize: pageSize.value
     }
     const result = await window.moolog.report.list(q)
+    if (seq !== loadSeq) return // 已有更新的请求在途，丢弃本次结果
     items.value = result.items
     total.value = result.total
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
+
+/** 统计请求序号（同上防乱序） */
+let statsSeq = 0
 
 /** 加载本月加班统计 */
 async function loadStats(): Promise<void> {
   if (!isDaily.value) return
+  const seq = ++statsSeq
   const now = new Date()
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  stats.value = await window.moolog.report.overtimeStats(ym)
+  const s = await window.moolog.report.overtimeStats(ym)
+  if (seq === statsSeq) stats.value = s
 }
 
 /* ---- 操作 ---- */
@@ -107,14 +118,21 @@ async function onExport(r: Report): Promise<void> {
   else if (!result.canceled) ElMessage.error(result.error)
 }
 async function onDelete(r: Report): Promise<void> {
-  // 确认框「取消」是 reject，必须就地接住，否则会被全局错误处理当成异常弹红字
+  // 确认框「取消」是 reject，必须就地接住，否则会被全局错误处理当成异常弹红字；
+  // 按钮文案显式指定（不依赖组件库 locale）
   try {
-    await ElMessageBox.confirm(`确定删除「${r.title}」吗？删除后不可恢复。`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确定删除「${r.title}」吗？删除后不可恢复。`, '删除确认', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
   } catch {
     return
   }
   await window.moolog.report.remove(r.id)
   ElMessage.success('删除成功')
+  // 删的是当前页最后一条且不在首页：回退一页，避免停在空页
+  if (items.value.length === 1 && page.value > 1) page.value -= 1
   void load()
   void loadStats()
 }
@@ -136,12 +154,17 @@ watch(type, () => {
   void load()
   void loadStats()
 })
-onMounted(() => {
-  narrowQuery.addEventListener('change', onNarrowChange)
+/** 首次挂载与 keep-alive 回到本页共用的刷新：外观（列表风格可能在设置页改过）+ 列表 + 本月统计 */
+function refresh(): void {
   void window.moolog.settings.get('appearance').then((a) => (appearance.value = a))
   void load()
   void loadStats()
+}
+onMounted(() => {
+  narrowQuery.addEventListener('change', onNarrowChange)
+  refresh()
 })
+useActivateRefresh(refresh)
 onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
 </script>
 
@@ -236,7 +259,7 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
         </el-table-column>
         <el-table-column label="标题" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-link :underline="false" style="font-weight: 600; color: var(--text)" @click="openEdit(row)">{{ row.title }}</el-link>
+            <el-link :underline="false" style="font-weight: 600; color: var(--text)" @click="openEdit(row as Report)">{{ row.title }}</el-link>
             <span v-if="row.aiAssisted" class="ai-tag" title="初稿由 AI 辅助生成">✨ AI</span>
           </template>
         </el-table-column>
@@ -257,14 +280,14 @@ onBeforeUnmount(() => narrowQuery.removeEventListener('change', onNarrowChange))
           <template #default="{ row }">
             <div class="row-actions">
               <el-tooltip content="编辑" placement="top" :show-after="300">
-                <button class="icon-act" aria-label="编辑" @click="openEdit(row)"><el-icon><EditPen /></el-icon></button>
+                <button class="icon-act" aria-label="编辑" @click="openEdit(row as Report)"><el-icon><EditPen /></el-icon></button>
               </el-tooltip>
               <!-- 日报内容短，不提供 Word 导出（周报/月报等总结类保留） -->
               <el-tooltip v-if="!isDaily" content="导出 Word" placement="top" :show-after="300">
-                <button class="icon-act" aria-label="导出 Word" @click="onExport(row)"><el-icon><Download /></el-icon></button>
+                <button class="icon-act" aria-label="导出 Word" @click="onExport(row as Report)"><el-icon><Download /></el-icon></button>
               </el-tooltip>
               <el-tooltip content="删除" placement="top" :show-after="300">
-                <button class="icon-act danger" aria-label="删除" @click="onDelete(row)"><el-icon><Delete /></el-icon></button>
+                <button class="icon-act danger" aria-label="删除" @click="onDelete(row as Report)"><el-icon><Delete /></el-icon></button>
               </el-tooltip>
             </div>
           </template>
