@@ -9,13 +9,17 @@ import type { SettingsKey, SettingsMap } from '@shared/settings'
 import type {
   AiGenerateRequest,
   AiStreamEvent,
+  BackupFileInfo,
   BackupStatus,
   CompatSettings,
   IpcResult,
   MonthlyOvertime,
+  NavigateEvent,
+  OvertimeInsights,
   OvertimeSummary,
   Report,
   ReportListQuery,
+  ReportOverlapQuery,
   ReportSaveRequest,
   AiSettings
 } from '@shared/types'
@@ -32,7 +36,18 @@ const api = {
       ipcRenderer.invoke('report:overtime-stats', yearMonth) as Promise<{ count: number; total: number; workday: number; weekendHoliday: number }>,
     /** 按节假日日历批量修正已有日报的日期类型（可选重算加班）；dryRun 只统计；返回修正篇数 */
     recomputeDayTypes: (holidays: string, workdays: string, opts: { dryRun?: boolean; recomputeOvertime?: boolean }) =>
-      ipcRenderer.invoke('report:recomputeDayTypes', holidays, workdays, opts) as Promise<number>
+      ipcRenderer.invoke('report:recomputeDayTypes', holidays, workdays, opts) as Promise<number>,
+    /** 同周期已有总结类报告 */
+    overlap: (q: ReportOverlapQuery) => ipcRenderer.invoke('report:overlap', q) as Promise<Report[]>,
+    /** 导入 Markdown 文件批量生成日报 */
+    importMarkdown: () =>
+      ipcRenderer.invoke('report:importMarkdown') as Promise<IpcResult<{ imported: number; skipped: number }>>,
+    /** 老库遗留的同日重复日报分组 */
+    duplicateDailies: () => ipcRenderer.invoke('report:duplicateDailies') as Promise<Array<{ date: string; count: number }>>,
+    /** 清理某天多余的重复日报 */
+    dedupeDaily: (date: string) => ipcRenderer.invoke('report:dedupeDaily', date) as Promise<number>,
+    /** 全局搜索（Ctrl+K） */
+    search: (keyword: string) => ipcRenderer.invoke('report:search', keyword) as Promise<Report[]>
   },
   /** 设置读写（按 key 泛型取值，主进程自动补默认值） */
   settings: {
@@ -48,13 +63,26 @@ const api = {
     dataPath: () => ipcRenderer.invoke('app:dataPath') as Promise<string>,
     /** 启动兼容开关（需重启生效） */
     compat: () => ipcRenderer.invoke('app:compat') as Promise<CompatSettings>,
-    setCompat: (v: CompatSettings) => ipcRenderer.invoke('app:setCompat', v) as Promise<void>
+    setCompat: (v: CompatSettings) => ipcRenderer.invoke('app:setCompat', v) as Promise<void>,
+    /** 打开数据目录 / 备份目录 */
+    openDir: (target: 'data' | 'backups') => ipcRenderer.invoke('app:openDir', target) as Promise<void>,
+    /** 主进程 → 渲染层导航事件（托盘 / 通知 / 全局速记快捷键） */
+    onNavigate: (listener: (event: NavigateEvent) => void) => {
+      const handler = (_e: IpcRendererEvent, event: NavigateEvent) => listener(event)
+      ipcRenderer.on('moolog:navigate', handler)
+      return () => ipcRenderer.removeListener('moolog:navigate', handler)
+    },
+    /** 检查 GitHub Release 新版本 */
+    checkUpdate: () => ipcRenderer.invoke('app:checkUpdate') as Promise<{ ok: boolean; message: string }>,
+    /** 重启应用（让系统级开关生效） */
+    relaunch: () => ipcRenderer.invoke('app:relaunch') as Promise<void>
   },
   /** 加班统计 */
   stats: {
     /** 加班汇总（from/to 可省略表示全部，含边界） */
     summary: (from?: string, to?: string) => ipcRenderer.invoke('stats:summary', from, to) as Promise<OvertimeSummary>,
-    byMonth: (from?: string, to?: string) => ipcRenderer.invoke('stats:byMonth', from, to) as Promise<MonthlyOvertime[]>
+    byMonth: (from?: string, to?: string) => ipcRenderer.invoke('stats:byMonth', from, to) as Promise<MonthlyOvertime[]>,
+    insights: (from?: string, to?: string) => ipcRenderer.invoke('stats:insights', from, to) as Promise<OvertimeInsights>
   },
   /** 数据与备份 */
   data: {
@@ -64,6 +92,12 @@ const api = {
     pickBackupDir: () => ipcRenderer.invoke('data:pickBackupDir') as Promise<string>,
     /** 从备份文件还原：覆盖当前数据并自动重启 */
     restoreBackup: () => ipcRenderer.invoke('data:restoreBackup') as Promise<IpcResult<string>>,
+    /** 从备份目录中的指定文件还原 */
+    restoreBackupFile: (file: string) => ipcRenderer.invoke('data:restoreBackupFile', file) as Promise<IpcResult<string>>,
+    /** 列出备份目录中的 .db 文件 */
+    listBackups: () => ipcRenderer.invoke('data:listBackups') as Promise<BackupFileInfo[]>,
+    /** 删除指定备份文件 */
+    deleteBackupFile: (file: string) => ipcRenderer.invoke('data:deleteBackupFile', file) as Promise<IpcResult<string>>,
     /** 自动备份最近一次运行状态（设置页展示） */
     backupStatus: () => ipcRenderer.invoke('data:backupStatus') as Promise<BackupStatus>
   },
@@ -75,10 +109,15 @@ const api = {
       const handler = (_e: IpcRendererEvent, event: AiStreamEvent) => listener(event)
       ipcRenderer.on('moolog:ai-stream', handler)
       return () => ipcRenderer.removeListener('moolog:ai-stream', handler)
-    }
+    },
+    /** 素材预算预览 */
+    previewMaterial: (fromDate: string, toDate: string) =>
+      ipcRenderer.invoke('ai:previewMaterial', fromDate, toDate) as Promise<{ total: number; kept: number; omitted: number; truncated: boolean }>
   },
   /** 导出 Word：弹系统保存框后生成 .docx */
-  exportWord: (reportId: number) => ipcRenderer.invoke('export:word', reportId) as Promise<IpcResult<string>>
+  exportWord: (reportId: number) => ipcRenderer.invoke('export:word', reportId) as Promise<IpcResult<string>>,
+  /** 单篇导出 Markdown */
+  exportMarkdown: (reportId: number) => ipcRenderer.invoke('export:markdown', reportId) as Promise<IpcResult<string>>
 } satisfies MoologApi
 
 contextBridge.exposeInMainWorld('moolog', api)

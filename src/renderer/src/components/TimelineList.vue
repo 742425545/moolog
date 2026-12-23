@@ -4,7 +4,7 @@
  * 从 HTML 原型翻译，接正式数据源。
  */
 import { computed } from 'vue'
-import { Delete, Download } from '@element-plus/icons-vue'
+import { Delete, Download, Document } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, WEEK_CN, parseDate, REPORT_TYPES } from '../config/reports'
 import { summarize } from '@shared/text'
 import type { Report } from '@shared/types'
@@ -24,7 +24,7 @@ const groups = computed(() => {
 })
 
 const isDaily = computed(() => props.type === 'daily')
-const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report): void; (e: 'delete', r: Report): void }>()
+const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report): void; (e: 'exportMd', r: Report): void; (e: 'delete', r: Report): void }>()
 </script>
 
 <template>
@@ -49,7 +49,10 @@ const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report
           <div class="tl-meta">
             <span>更新于 {{ r.updatedAt }}</span>
             <span class="tl-actions row-actions">
-              <!-- 日报内容短不提供导出，仅总结类报表导出 Word -->
+              <el-tooltip content="导出 Markdown" placement="top" :show-after="300">
+                <button class="icon-act" aria-label="导出 Markdown" @click.stop="emit('exportMd', r)"><el-icon><Document /></el-icon></button>
+              </el-tooltip>
+              <!-- 日报内容短不提供导出 Word，仅总结类报表导出 Word -->
               <el-tooltip v-if="type !== 'daily'" content="导出 Word" placement="top" :show-after="300">
                 <button class="icon-act" aria-label="导出 Word" @click.stop="emit('export', r)"><el-icon><Download /></el-icon></button>
               </el-tooltip>

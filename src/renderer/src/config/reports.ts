@@ -147,3 +147,42 @@ export function statsRanges(): Array<{ label: string; from?: string; to?: string
     { label: '全部' }
   ]
 }
+
+/**
+ * 日报列表筛选的快捷日期区间（本周 / 上周 / 本月 / 上月 / 今年），点击即填入起止日期。
+ * 与统计页的 statsRanges 同口径但独立命名，便于后续各自调整。
+ */
+export function dailyDatePresets(): Array<{ label: string; from: string; to: string }> {
+  const now = new Date()
+  const today = fmtDate(now)
+  const monday = new Date(now)
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))
+  const lastMonday = new Date(monday)
+  lastMonday.setDate(monday.getDate() - 7)
+  const lastSunday = new Date(monday)
+  lastSunday.setDate(monday.getDate() - 1)
+  const monthFirst = new Date(now.getFullYear(), now.getMonth(), 1)
+  const lastMonthFirst = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0)
+  return [
+    { label: '本周', from: fmtDate(monday), to: today },
+    { label: '上周', from: fmtDate(lastMonday), to: fmtDate(lastSunday) },
+    { label: '本月', from: fmtDate(monthFirst), to: today },
+    { label: '上月', from: fmtDate(lastMonthFirst), to: fmtDate(lastMonthEnd) },
+    { label: '今年', from: `${now.getFullYear()}-01-01`, to: today }
+  ]
+}
+
+/** 昨天日期 YYYY-MM-DD（「补昨天」入口用） */
+export function yesterdayStr(): string {
+  const d = new Date()
+  d.setDate(d.getDate() - 1)
+  return fmtDate(d)
+}
+
+/** 昨天是星期几（中文，供按钮文案 use） */
+export function yesterdayLabel(): string {
+  const d = new Date()
+  d.setDate(d.getDate() - 1)
+  return '周' + WEEK_CN[d.getDay()]
+}

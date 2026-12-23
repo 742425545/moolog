@@ -13,6 +13,17 @@ import { startBackupScheduler } from './services/data'
 import { startReminderScheduler } from './services/reminder'
 import { readCompat } from './services/compat'
 import { installProcessErrorLogging, log } from './services/logger'
+import {
+  applySystemSettings,
+  createTray,
+  destroyTray,
+  markQuitting,
+  navigateTo,
+  setTrayContext
+} from './services/tray'
+
+/** 主进程数据库引用（macOS 重建窗口时重新注入托盘上下文用） */
+let mainDb: Database.Database | null = null
 
 // 未捕获异常写日志（打包后出错也有迹可循；记录后不退出，保持应用可用）
 installProcessErrorLogging()
@@ -34,7 +45,7 @@ function openExternalHttp(url: string): void {
 }
 
 /** 创建主窗口：1280×840 起步，最小尺寸保证表格布局不挤坏 */
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -70,6 +81,7 @@ function createWindow(): void {
   } else {
     void win.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
+  return win
 }
 
 /** 初始化 SQLite：数据库文件存于用户数据目录 */
@@ -153,19 +165,39 @@ if (!gotLock) {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
     const db = initDatabaseSafe()
+    mainDb = db
     registerIpc(db)
     // 通知归组到 MooLog（Windows 上系统通知依赖 AppUserModelId）
     app.setAppUserModelId('com.moolog.app')
+    const win = createWindow()
+    // 系统托盘 + 关闭到托盘 + 全局速记快捷键（关闭窗口后调度器继续工作）
+    setTrayContext(db, win)
+    createTray(() => win)
+    applySystemSettings(db)
     // 下班写日报提醒 + 每日自动备份（均为静默后台任务，失败不阻断启动）
-    startReminderScheduler(db)
+    // 通知点击：聚焦窗口并直接打开今日日报
+    startReminderScheduler(db, () => navigateTo({ action: 'open-today' }))
     startBackupScheduler(db, () => getSetting(db, 'backup'))
-    createWindow()
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      if (BrowserWindow.getAllWindows().length === 0) {
+        const w = createWindow()
+        if (mainDb) setTrayContext(mainDb, w)
+      } else {
+        const existing = BrowserWindow.getAllWindows()[0]
+        if (existing.isMinimized()) existing.restore()
+        existing.show()
+        existing.focus()
+      }
     })
   })
 
+  app.on('before-quit', () => {
+    markQuitting()
+    destroyTray()
+  })
+
   app.on('window-all-closed', () => {
+    // 启用关闭到托盘时窗口只是隐藏，不会走到这里；走到这里表示用户没有托盘意图（如托盘被关闭）
     if (process.platform !== 'darwin') app.quit()
   })
 }

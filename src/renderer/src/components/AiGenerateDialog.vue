@@ -3,14 +3,17 @@
  * AI 生成对话框：时间段选择（含快捷周期）+ 补充要求 + 流式输出 + 采用草稿。
  * 流式事件经 window.moolog.ai.onStream 订阅，requestId 关联本次生成；
  * 关闭弹窗 / 离开页面时取消进行中的请求（不白白烧 token，旧流也不会写进新弹窗）。
+ * 可靠性：重新生成前保留上一次结果，新生成失败 / 空输出时自动恢复；
+ * 生成完成后结果区可编辑，采用时带的是编辑后的文本；总结类若同周期已有报告，先确认覆盖更新还是另存。
+ * 透明：显示素材实际纳入篇数（超预算省略 / 截断有提示），并说明 AI 生成会把所选日报发送给模型服务。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { MagicStick, Refresh } from '@element-plus/icons-vue'
 import { REPORT_TYPES, quickPeriods } from '../config/reports'
 import { stripOuterCodeFence } from '@shared/text'
-import type { ReportType } from '@shared/types'
+import type { AiMaterialPreview, ReportType } from '@shared/types'
 
 const props = defineProps<{ modelValue: boolean; type: ReportType }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'adopted'): void }>()
@@ -31,8 +34,8 @@ const customTitle = ref('')
 const fromDate = ref('')
 const toDate = ref('')
 const requirement = ref('')
-/** 素材篇数（时间段变化时实时统计；仅总结类，日报走手动素材框） */
-const materialCount = ref(0)
+/** 素材预算预览：真实会发给模型的篇数 / 省略 / 截断情况 */
+const materialPreview = ref<AiMaterialPreview>({ total: 0, kept: 0, omitted: 0, truncated: false })
 /** 日报 AI 帮写：手动粘贴的今日素材（Git 提交 / 会议 / 任务等） */
 const materialBox = ref('')
 
@@ -47,6 +50,7 @@ watch(
       materialBox.value = ''
       resetPeriod()
       streamText.value = ''
+      prevResult.value = ''
       generating.value = false
       requestId = '' // 重置关联：旧请求的残留事件不再写入本弹窗
     } else {
@@ -70,21 +74,36 @@ function applyQuick(q: { from: string; to: string }): void {
   toDate.value = q.to
 }
 
-/** 素材计数请求序号：快速切换日期时只认最后一次请求的结果（防乱序覆盖） */
+/** 素材预览请求序号：快速切换日期时只认最后一次请求的结果（防乱序覆盖） */
 let materialSeq = 0
 async function updateMaterial(): Promise<void> {
   if (genType.value === 'daily') {
-    materialCount.value = 0 // 日报素材来自手动粘贴框，不查库
+    materialPreview.value = { total: 0, kept: 0, omitted: 0, truncated: false }
     return
   }
   const seq = ++materialSeq
-  const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: toDate.value, page: 1, pageSize: 1 })
-  if (seq === materialSeq) materialCount.value = page.total
+  if (!fromDate.value || !toDate.value || toDate.value < fromDate.value) return
+  const p = await window.moolog.ai.previewMaterial(fromDate.value, toDate.value)
+  if (seq === materialSeq) materialPreview.value = p
 }
-watch([fromDate, toDate], () => void updateMaterial())
+watch([fromDate, toDate, genType], () => void updateMaterial())
+
+/** 把速记里的条目带入今日素材框（写日报时不用重打一遍） */
+function loadScratchIntoMaterial(): void {
+  try {
+    const items = JSON.parse(localStorage.getItem('moolog:scratch') || '[]') as Array<{ text: string }>
+    if (!items.length) return void ElMessage.info('还没有速记，可到侧栏「写日报」下方或托盘「记录速记」添加')
+    const text = items.map((i) => i.text).join('\n')
+    materialBox.value = materialBox.value.trim() ? `${materialBox.value.trim()}\n${text}` : text
+  } catch {
+    /* 损坏的速记忽略 */
+  }
+}
 
 /* ---- 流式生成 ---- */
 const streamText = ref('')
+/** 上次完整结果：重新生成失败 / 空输出时自动恢复，不弄丢已有初稿 */
+const prevResult = ref('')
 const generating = ref(false)
 let requestId = ''
 let unsubscribe: (() => void) | null = null
@@ -100,12 +119,26 @@ function stopGenerate(): void {
   generating.value = false
 }
 
+/** 失败 / 空输出时恢复上一次结果（若有） */
+function restorePrev(): void {
+  if (prevResult.value) {
+    streamText.value = prevResult.value
+    prevResult.value = ''
+  }
+}
+
 async function generate(): Promise<void> {
   if (!fromDate.value || !toDate.value) return void ElMessage.warning('请选择时间段')
-  // 日报校验手动素材，总结类校验库内日报素材
+  if (toDate.value < fromDate.value) return void ElMessage.warning('结束日期不能早于开始日期')
+  // 日报校验手动素材，总结类校验库内日报素材（按真实预算后篇数；先刷新一次避免快速切日期时拿到旧预览）
   if (genType.value === 'daily' && !materialBox.value.trim()) return void ElMessage.warning('请先粘贴今天的素材（Git 提交、会议记录、任务进展等）')
-  if (genType.value !== 'daily' && materialCount.value === 0) return void ElMessage.warning('该时间段没有日报素材，请先补写日报')
+  if (genType.value !== 'daily') {
+    await updateMaterial()
+    if (materialPreview.value.total === 0) return void ElMessage.warning('该时间段没有日报素材，请先补写日报')
+  }
   if (genType.value === 'custom' && !customTitle.value.trim()) return void ElMessage.warning('请填写总结名称')
+  // 保留上次结果：新生成失败或空输出时恢复
+  if (streamText.value.trim()) prevResult.value = streamText.value
   streamText.value = ''
   generating.value = true
   const seq = ++generateSeq
@@ -122,7 +155,10 @@ async function generate(): Promise<void> {
     if (seq !== generateSeq) return void window.moolog.ai.cancel(id)
     requestId = id
   } catch (err) {
-    if (seq === generateSeq) generating.value = false
+    if (seq === generateSeq) {
+      generating.value = false
+      restorePrev()
+    }
     ElMessage.error(`生成失败：${(err as Error).message}`)
   }
 }
@@ -136,15 +172,18 @@ unsubscribe = window.moolog.ai.onStream((event) => {
     if (streamBox.value) streamBox.value.scrollTop = streamBox.value.scrollHeight
   } else if (event.kind === 'done') {
     generating.value = false
-    // 空输出按失败处理（部分网关静默返回空流），截断给出可见提示
+    // 空输出按失败处理（部分网关静默返回空流）；恢复上次结果；截断给出可见提示
     if (!streamText.value.trim()) {
       streamText.value = ''
-      ElMessage.error('模型未返回内容，请重试或更换模型')
-    } else if (event.notice) {
-      ElMessage.warning(event.notice)
+      restorePrev()
+      ElMessage.error('模型未返回内容，已恢复上次结果；请重试或更换模型')
+    } else {
+      prevResult.value = ''
+      if (event.notice) ElMessage.warning(event.notice)
     }
   } else if (event.kind === 'error') {
     generating.value = false
+    restorePrev()
     ElMessage.error(event.message ?? '生成失败')
   }
 })
@@ -153,34 +192,76 @@ onBeforeUnmount(() => {
   unsubscribe?.()
 })
 
-/** 采用草稿 → 跳转编辑页（草稿经路由 state 传递）；日报当天已有记录则直接在其上编辑，避免撞同日唯一约束 */
+/**
+ * 采用草稿 → 跳转编辑页（草稿经路由 state 传递）。
+ * 日报：当天已有记录则直接在其上编辑，避免撞同日唯一约束。
+ * 总结类：同周期已有报告时让用户选择「覆盖更新 / 另存为新篇 / 取消」。
+ */
 async function adopt(): Promise<void> {
+  if (!streamText.value.trim()) return void ElMessage.warning('还没有可采用的生成结果')
   const label = REPORT_TYPES[genType.value].label
   const from = fromDate.value.slice(5).replace('-', '.')
   const to = toDate.value.slice(5).replace('-', '.')
-  // 标题命名：专题总结用用户起的名字；单日（日报）只显示一个日期；区间类型「起 - 止」
+  // 标题命名：专题总结用用户起的名字；单日只显示一个日期；区间类型「起 - 止」
   let title: string
   if (genType.value === 'custom') title = customTitle.value.trim()
   else if (fromDate.value === toDate.value) title = `${label}（${from}）`
   else title = `${label}（${from} - ${to}）`
-  // 日报：目标日期已有记录时编辑该记录（AI 覆盖其内容、保留原标题），否则新建
-  let targetId = 'new'
+  const content = stripOuterCodeFence(streamText.value)
+
   if (genType.value === 'daily') {
+    // 日报：目标日期已有记录时编辑该记录（AI 覆盖其内容、保留原标题），否则新建
+    let targetId = 'new'
     const page = await window.moolog.report.list({ type: 'daily', fromDate: fromDate.value, toDate: fromDate.value, page: 1, pageSize: 1 })
     if (page.items[0]) targetId = String(page.items[0].id)
+    emit('update:modelValue', false)
+    await router.push({
+      name: 'edit',
+      params: { type: 'daily', id: targetId },
+      state: {
+        moologDraft:
+          targetId === 'new'
+            ? { title, periodStart: fromDate.value, periodEnd: fromDate.value, content, aiAssisted: true }
+            : { content, aiAssisted: true }
+      }
+    })
+    emit('adopted')
+    return
   }
-  const content = stripOuterCodeFence(streamText.value)
+
+  // 总结类：先查同周期是否有已有报告（避免重复生成一堆同周期报告）
+  const overlaps = await window.moolog.report.overlap({ type: genType.value, fromDate: fromDate.value, toDate: toDate.value })
+  let mode: 'overwrite' | 'new' = 'new'
+  let targetId = 'new'
+  if (overlaps.length) {
+    const names = overlaps.slice(0, 3).map((r) => `「${r.title}」`).join('、')
+    try {
+      await ElMessageBox.confirm(
+        `该时间段已有 ${overlaps.length} 篇${label}（${names}${overlaps.length > 3 ? ' 等' : ''}）。\n覆盖更新会替换最新一篇的正文并标记为 AI 辅助；另存为新篇会保留原报告，再新建一篇。`,
+        '同周期已有报告',
+        {
+          type: 'info',
+          confirmButtonText: '覆盖更新',
+          cancelButtonText: '另存为新篇',
+          distinguishCancelAndClose: true
+        }
+      )
+      mode = 'overwrite'
+      targetId = String(overlaps[0].id)
+    } catch (action) {
+      if (action !== 'cancel') return // 右上角关闭 / Esc：取消采用
+      mode = 'new'
+    }
+  }
   emit('update:modelValue', false)
-  // 草稿放路由 state：编辑页同步读取，无跨组件事件的时序问题；读取后即清除避免刷新重复带入。
-  // 模型爱用 ```markdown 围栏包全文，采用前剥掉（否则正文变成一个大代码块）
   await router.push({
     name: 'edit',
     params: { type: genType.value, id: targetId },
     state: {
       moologDraft:
-        targetId === 'new'
-          ? { title, periodStart: fromDate.value, periodEnd: toDate.value, content, aiAssisted: true }
-          : { content, aiAssisted: true }
+        mode === 'overwrite'
+          ? { content, aiAssisted: true }
+          : { title, periodStart: fromDate.value, periodEnd: toDate.value, content, aiAssisted: true }
     }
   })
   emit('adopted')
@@ -232,7 +313,10 @@ async function adopt(): Promise<void> {
 
     <!-- 素材来源：日报 = 手动粘贴框（Git 提交 / 会议 / 任务等）；总结类 = 库内日报素材统计 -->
     <div v-if="genType === 'daily'" style="margin-top: 14px">
-      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px">今日素材 *</div>
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
+        <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary)">今日素材 *</span>
+        <el-button link type="primary" size="small" @click="loadScratchIntoMaterial">带入速记</el-button>
+      </div>
       <el-input
         v-model="materialBox"
         type="textarea"
@@ -240,17 +324,35 @@ async function adopt(): Promise<void> {
         placeholder="把今天的痕迹随手粘进来——Git 提交记录、会议要点、任务进展、和 AI 协作干了什么……一段一段随意贴，AI 负责组织成日报"
       />
     </div>
-    <el-alert v-else :closable="false" style="margin-top: 14px" :type="materialCount > 0 ? 'info' : 'warning'">
+    <el-alert v-else :closable="false" style="margin-top: 14px" :type="materialPreview.total === 0 ? 'warning' : 'info'">
       <template #title>
-        {{ materialCount > 0 ? `已找到 ${materialCount} 篇日报素材（${fromDate} ~ ${toDate}），生成时全部作为上下文` : '该时间段内没有日报素材，请先补写日报或调整时间段' }}
+        <template v-if="materialPreview.total === 0">该时间段内没有日报素材，请先补写日报或调整时间段</template>
+        <template v-else-if="materialPreview.kept < materialPreview.total || materialPreview.truncated">
+          共 {{ materialPreview.total }} 篇日报，受篇幅预算限制实际纳入 {{ materialPreview.kept }} 篇{{ materialPreview.omitted > 0 ? `（省略最早 ${materialPreview.omitted} 篇）` : '' }}{{ materialPreview.truncated ? '，部分正文已截断' : '' }}。需要完整覆盖建议分时间段生成。
+        </template>
+        <template v-else>已找到 {{ materialPreview.total }} 篇日报素材，全部纳入上下文</template>
       </template>
     </el-alert>
 
     <template v-if="streamText || generating">
-      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 16px 0 8px">生成结果（流式输出，可编辑后再采用）</div>
-      <!-- 尚无正文输出时给出「思考中」占位：推理型模型（deepseek-reasoner 等）会先长时间静默思考 -->
-      <div ref="streamBox" class="stream-box">{{ streamText }}<span v-if="generating && !streamText" style="color: var(--text-muted)">模型正在阅读素材（长素材与推理型模型需要多想一会儿）…</span><span v-if="generating" style="color: #60a5fa">▍</span></div>
+      <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 16px 0 8px">
+        生成结果（{{ generating ? '流式输出' : '可直接修改后再采用' }}）
+      </div>
+      <!-- 尚无可编辑文本（生成中）时显示流式输出区；生成结束后换成同风格 textarea 可直接改 -->
+      <div v-if="generating" ref="streamBox" class="stream-box">{{ streamText }}<span v-if="!streamText" style="color: var(--text-muted)">模型正在阅读素材（长素材与推理型模型需要多想一会儿）…</span><span style="color: #60a5fa">▍</span></div>
+      <el-input
+        v-else
+        v-model="streamText"
+        type="textarea"
+        :rows="9"
+        class="stream-edit"
+        placeholder="生成结果可在此直接修改"
+      />
     </template>
+
+    <div style="margin-top: 12px; font-size: 11px; color: var(--text-muted); line-height: 1.6">
+      🔒 生成时只会把所选时间段的日报素材发送给你在「设置 → AI 助手」配置的模型服务；不点生成时，数据不离开本机。
+    </div>
 
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>

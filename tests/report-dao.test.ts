@@ -5,15 +5,20 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
 import {
+  dedupeDailyReports,
   deleteReport,
+  duplicateDailyGroups,
+  findOverlappingReports,
   getReport,
   listReports,
   migrate,
   monthlyOvertimeStats,
   overtimeByMonth,
+  overtimeInsights,
   overtimeSummary,
   recomputeDayTypes,
-  saveReport
+  saveReport,
+  searchReports
 } from '../src/main/db/report'
 import type { ReportSaveRequest } from '../src/shared/types'
 
@@ -254,5 +259,56 @@ describe('报表 DAO', () => {
     migrate(db)
     expect(listReports(db, { type: 'daily', keyword: '旧数据', page: 1, pageSize: 10 }).items[0].aiAssisted).toBe(false)
     expect(saveReport(db, daily({ aiAssisted: true, periodStart: '2026-12-12', periodEnd: '2026-12-12' })).aiAssisted).toBe(true)
+  })
+
+  it('全局搜索：跨类型匹配标题与正文，空关键词返回空', () => {
+    saveReport(db, daily({ title: '订单中心联调', periodStart: '2026-12-10', periodEnd: '2026-12-10' }))
+    saveReport(db, daily({ type: 'weekly', title: '本周总结', content: '订单中心联调完成', periodStart: '2026-12-07', periodEnd: '2026-12-13' }))
+    expect(searchReports(db, '订单').length).toBe(2)
+    expect(searchReports(db, '订单').map((r) => r.type).sort()).toEqual(['daily', 'weekly'])
+    expect(searchReports(db, '  ')).toEqual([])
+  })
+
+  it('同周期重叠查询：包含边界，不命中其他类型', () => {
+    saveReport(db, daily({ type: 'weekly', title: 'W1', periodStart: '2026-12-07', periodEnd: '2026-12-13' }))
+    saveReport(db, daily({ type: 'weekly', title: 'W2', periodStart: '2026-12-14', periodEnd: '2026-12-20' }))
+    expect(findOverlappingReports(db, { type: 'weekly', fromDate: '2026-12-10', toDate: '2026-12-17' }).map((r) => r.title).sort()).toEqual(['W1', 'W2'])
+    expect(findOverlappingReports(db, { type: 'monthly', fromDate: '2026-12-01', toDate: '2026-12-31' }).length).toBe(0)
+  })
+
+  it('辅助洞察：日均加班、有加班天数、单月最高与连续记录', () => {
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 2, workHours: 10, periodStart: '2026-12-17', periodEnd: '2026-12-17' }))
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 0, workHours: 8, periodStart: '2026-12-18', periodEnd: '2026-12-18' }))
+    saveReport(db, daily({ dayType: 'workday', overtimeHours: 1, workHours: 9, periodStart: '2026-11-20', periodEnd: '2026-11-20' }))
+    const i = overtimeInsights(db, undefined, undefined, '2026-12-18')
+    expect(i.recordedDays).toBe(3)
+    expect(i.overtimeDays).toBe(2)
+    expect(i.avgDaily).toBeCloseTo(1, 5)
+    expect(i.maxMonth).toBe(2)
+    expect(i.maxMonthYm).toBe('2026-12')
+    expect(i.streak).toBe(2)
+  })
+
+  it('重复日报：分组统计、清理保留最新更新的一篇并恢复唯一约束', () => {
+    // 模拟 v0.2 老库（无唯一索引）预置同日重复
+    db.exec('DROP TABLE report')
+    db.exec(`CREATE TABLE report (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '', period_start TEXT NOT NULL, period_end TEXT NOT NULL,
+      day_type TEXT NOT NULL DEFAULT 'workday', overtime_hours REAL NOT NULL DEFAULT 0,
+      work_hours REAL NOT NULL DEFAULT 0, ai_assisted INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+    const ins = db.prepare(`INSERT INTO report (type,title,content,period_start,period_end,created_at,updated_at)
+                            VALUES ('daily',?, '', '2026-12-10', '2026-12-10', 'x', ?)`)
+    ins.run('旧', '2026-12-10 09:00')
+    ins.run('新', '2026-12-10 20:00')
+    migrate(db)
+    expect(duplicateDailyGroups(db)).toEqual([{ date: '2026-12-10', count: 2 }])
+    expect(dedupeDailyReports(db, '2026-12-10')).toBe(1)
+    const left = listReports(db, { type: 'daily', page: 1, pageSize: 10 }).items
+    expect(left.length).toBe(1)
+    expect(left[0].title).toBe('新')
+    expect(duplicateDailyGroups(db)).toEqual([])
+    expect(() => saveReport(db, daily({ periodStart: '2026-12-11', periodEnd: '2026-12-11' }))).not.toThrow()
   })
 })

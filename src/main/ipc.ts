@@ -3,26 +3,43 @@
  * AI 流式事件例外，经 moolog:ai-stream 频道推送。
  * 带对话框 / IO 的通道统一返回 IpcResult（canceled 区分用户取消与真失败）。
  */
-import { BrowserWindow, app, dialog, ipcMain } from 'electron'
+import { BrowserWindow, app, dialog, ipcMain, net, shell } from 'electron'
 import fs from 'node:fs'
+import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseType } from './db/types'
 import {
+  dedupeDailyReports,
+  duplicateDailyGroups,
+  findOverlappingReports,
   recomputeDayTypes,
+  searchReports,
   getReport,
   listReports,
   saveReport,
   deleteReport,
   monthlyOvertimeStats,
   overtimeByMonth,
+  overtimeInsights,
   overtimeSummary
 } from './db/report'
 import { getSetting, setSetting } from './db/settings'
 import { readAiSettings, writeAiSettings } from './services/ai-secret'
-import { cancelGenerate, generateReport, testConnection } from './services/ai'
+import { cancelGenerate, generateReport, previewMaterial, testConnection } from './services/ai'
 import { buildReportDocx } from './services/export-word'
-import { backupDatabase, exportAllMarkdown, getBackupStatus, restoreFromBackup } from './services/data'
+import {
+  backupDatabase,
+  deleteBackupFile,
+  exportAllMarkdown,
+  exportReportMarkdown,
+  getBackupStatus,
+  importDailyMarkdown,
+  listBackupFiles,
+  restoreBackupFile,
+  restoreFromBackup
+} from './services/data'
 import { readCompat, writeCompat } from './services/compat'
+import { applySystemSettings, refreshTrayMenu } from './services/tray'
 import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
 import { parseDateSet } from '@shared/holiday'
 import { DEFAULT_SETTINGS, type SettingsKey, type SettingsMap } from '@shared/settings'
@@ -34,9 +51,9 @@ import type {
   IpcResult,
   Report,
   ReportListQuery,
+  ReportOverlapQuery,
   ReportSaveRequest
 } from '@shared/types'
-
 /**
  * 报表保存入参校验（数据完整性不以渲染层控件为准）：
  * 返回错误文案，null 表示通过。
@@ -50,6 +67,8 @@ function validateReport(req: ReportSaveRequest): string | null {
   if (req.periodEnd < req.periodStart) return '结束日期不能早于开始日期'
   if (!(req.workHours >= 0 && req.workHours <= 24)) return '当日工作时长需在 0~24 小时之间'
   if (!(req.overtimeHours >= 0 && req.overtimeHours <= 24)) return '加班时长需在 0~24 小时之间'
+  // 仅在工时已记录（>0）时校验上限，兼容 v0.1 老数据（当时工时列为 0 未记录，仅有加班时长）
+  if (req.type === 'daily' && req.workHours > 0 && req.overtimeHours > req.workHours) return '加班时长不能超过当日工作时长'
   return null
 }
 
@@ -101,7 +120,7 @@ function validateSetting(key: SettingsKey, v: unknown): string | null {
       return (
         oneOf(o.theme, ['light', 'dark', 'cream', 'green'], '主题') ??
         oneOf(o.layout, ['sidebar', 'topnav'], '界面布局') ??
-        oneOf(o.listStyle, ['table', 'timeline', 'split'], '列表风格')
+        oneOf(o.listStyle, ['table', 'timeline', 'split', 'calendar'], '列表风格')
       )
     case 'prompt':
       return str('extra', 4000)
@@ -114,13 +133,19 @@ function validateSetting(key: SettingsKey, v: unknown): string | null {
       return num('monthlySalary', 0, 10_000_000) ?? rate('workday') ?? rate('weekend') ?? rate('holiday')
     }
     case 'reminder':
-      return bool('enabled') ?? time('offWorkTime', false)
+      return bool('enabled') ?? time('offWorkTime', false) ?? (o.onlyWorkdays === undefined ? null : bool('onlyWorkdays'))
     case 'dailyTemplate':
       return str('content', 20_000)
     case 'backup':
       return bool('enabled') ?? int('keepCount', 1, 365) ?? str('dir', 500) ?? time('time', true)
     case 'holidayCalendar':
-      return str('holidays', 100_000) ?? str('workdays', 100_000)
+      return (
+        oneOf(o.mode, ['builtin', 'custom'], '日历模式') ??
+        str('holidays', 100_000) ??
+        str('workdays', 100_000)
+      )
+    case 'system':
+      return bool('autoStart') ?? bool('closeToTray') ?? bool('globalShortcut')
   }
 }
 
@@ -154,6 +179,23 @@ export function registerIpc(db: DatabaseType): void {
       { dryRun: o.dryRun === true, recomputeOvertime: o.recomputeOvertime === true }
     )
   })
+  ipcMain.handle('report:overlap', (_e, q: ReportOverlapQuery) => findOverlappingReports(db, q))
+  ipcMain.handle('report:search', (_e, keyword: string) => searchReports(db, typeof keyword === 'string' ? keyword : '', 20))
+  ipcMain.handle('report:importMarkdown', (event) => importDailyMarkdown(db, BrowserWindow.fromWebContents(event.sender)))
+  ipcMain.handle('report:duplicateDailies', () => duplicateDailyGroups(db))
+  ipcMain.handle('report:dedupeDaily', (_e, date: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式不合法')
+    const removed = dedupeDailyReports(db, date)
+    // 清理后若已无重复，补建唯一索引（老库迁移当初因重复跳过了建索引）
+    if (!duplicateDailyGroups(db).length) {
+      try {
+        db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_report_daily_date ON report(period_start) WHERE type = 'daily'`)
+      } catch {
+        /* 仍存在无法处理的重复时下一次再试 */
+      }
+    }
+    return removed
+  })
 
   /* ---- 设置：按 key 读写（默认值由 shared/settings 统一补齐；AI 密钥加解密单独处理） ---- */
   ipcMain.handle('settings:get', (_e, key: SettingsKey): SettingsMap[SettingsKey] => {
@@ -166,6 +208,11 @@ export function registerIpc(db: DatabaseType): void {
     if (invalid) throw new Error(invalid)
     if (key === 'ai') writeAiSettings(db, v as AiSettings)
     else setSetting(db, key, v as SettingsMap[typeof key])
+    // 系统开关（开机自启 / 托盘 / 快捷键）落库后立即生效
+    if (key === 'system') {
+      applySystemSettings(db)
+      refreshTrayMenu()
+    }
   })
   ipcMain.handle('settings:testAi', (_e, v: AiSettings) => testConnection(v))
 
@@ -173,6 +220,19 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('app:dataPath', () => app.getPath('userData'))
   ipcMain.handle('app:compat', (): CompatSettings => readCompat())
   ipcMain.handle('app:setCompat', (_e, v: CompatSettings) => writeCompat(v))
+  ipcMain.handle('app:openDir', async (_e, target: 'data' | 'backups') => {
+    const base = path.resolve(app.getPath('userData'))
+    const dir = target === 'backups' ? path.join(base, 'backups') : base
+    // 只允许打开数据目录与默认备份目录（避免任意路径被渲染层利用）
+    if (path.dirname(dir) !== base && dir !== base) return
+    fs.mkdirSync(dir, { recursive: true })
+    await shell.openPath(dir)
+  })
+  ipcMain.handle('app:checkUpdate', () => checkLatestRelease())
+  ipcMain.handle('app:relaunch', () => {
+    app.relaunch()
+    app.exit(0)
+  })
 
   /* ---- AI 流式生成 ---- */
   ipcMain.handle('ai:generate', (event, req: AiGenerateRequest) => {
@@ -192,17 +252,48 @@ export function registerIpc(db: DatabaseType): void {
     return requestId
   })
   ipcMain.handle('ai:cancel', (_e, requestId: string) => cancelGenerate(requestId))
+  ipcMain.handle('ai:previewMaterial', (_e, fromDate: string, toDate: string) => {
+    if (typeof fromDate !== 'string' || typeof toDate !== 'string' || toDate < fromDate) return { total: 0, kept: 0, omitted: 0, truncated: false }
+    return previewMaterial(db, fromDate, toDate)
+  })
+
+  /* ---- 检查更新：查询 GitHub Release（只读、不携带任何本机信息） ---- */
+  async function checkLatestRelease(): Promise<{ ok: boolean; message: string }> {
+    const cur = app.getVersion()
+    try {
+      const resp = await net.fetch('https://api.github.com/repos/742425545/moolog/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10_000)
+      })
+      if (!resp.ok) return { ok: false, message: `检查失败：GitHub 返回 ${resp.status}` }
+      const data = (await resp.json()) as { tag_name?: string; html_url?: string }
+      const latest = (data.tag_name ?? '').replace(/^v/, '')
+      if (!latest) return { ok: false, message: '检查失败：未解析到版本号' }
+      const cmp = (a: string, b: string) => {
+        const pa = a.split('.').map(Number)
+        const pb = b.split('.').map(Number)
+        for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0)
+        return 0
+      }
+      if (cmp(latest, cur) > 0) {
+        return { ok: true, message: `发现新版本 v${latest}（当前 v${cur}）${data.html_url ? `：${data.html_url}` : ''}` }
+      }
+      return { ok: true, message: `已是最新版本 v${cur}` }
+    } catch (err) {
+      return { ok: false, message: `检查更新失败：${(err as Error).name === 'TimeoutError' ? '连接超时' : (err as Error).message}` }
+    }
+  }
 
   /* ---- 加班统计 ---- */
   // from/to 为 YYYY-MM-DD（含边界），可省略表示全部
   ipcMain.handle('stats:summary', (_e, from?: string, to?: string) => overtimeSummary(db, from, to))
   ipcMain.handle('stats:byMonth', (_e, from?: string, to?: string) => overtimeByMonth(db, from, to))
+  ipcMain.handle('stats:insights', (_e, from?: string, to?: string) => overtimeInsights(db, from, to))
 
   /* ---- 数据与备份 ---- */
   ipcMain.handle('data:backup', (event) => backupDatabase(db, BrowserWindow.fromWebContents(event.sender)))
   ipcMain.handle('data:exportMd', (event) => exportAllMarkdown(db, BrowserWindow.fromWebContents(event.sender)))
   ipcMain.handle('data:backupStatus', (): BackupStatus => getBackupStatus(db))
-  // 自动备份：弹原生目录选择框（渲染层无法弹系统对话框），返回所选目录或空串表示取消
   ipcMain.handle('data:pickBackupDir', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const { canceled, filePaths } = await dialog.showOpenDialog(win!, {
@@ -213,8 +304,12 @@ export function registerIpc(db: DatabaseType): void {
     return canceled || !filePaths[0] ? '' : filePaths[0]
   })
   ipcMain.handle('data:restoreBackup', (event) => restoreFromBackup(db, BrowserWindow.fromWebContents(event.sender)))
+  ipcMain.handle('data:restoreBackupFile', (event, file: string) => restoreBackupFile(db, BrowserWindow.fromWebContents(event.sender), file))
+  ipcMain.handle('data:listBackups', () => listBackupFiles(db))
+  ipcMain.handle('data:deleteBackupFile', (event, file: string) => deleteBackupFile(db, BrowserWindow.fromWebContents(event.sender), file))
 
-  /* ---- Word 导出 ---- */
+  /* ---- 导出：Word / 单篇 Markdown ---- */
+  ipcMain.handle('export:markdown', (event, reportId: number) => exportReportMarkdown(db, BrowserWindow.fromWebContents(event.sender), reportId))
   ipcMain.handle('export:word', async (event, reportId: number): Promise<IpcResult<string>> => {
     const report: Report | null = getReport(db, reportId)
     if (!report) return { ok: false, error: '报表不存在', canceled: false }

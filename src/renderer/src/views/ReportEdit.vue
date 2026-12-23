@@ -1,19 +1,22 @@
 <script setup lang="ts">
 /**
  * 报表编辑视图：新建 / 编辑复用（route.params.id = new 表示新建）。
- * 日报：日期选择后智能默认日期类型（调休补班 > 法定节假日 > 周末规则），
- * 用户手动选择始终优先；加班时长 0.5 步进。
+ * 日报：日期选择后智能默认日期类型（内置节假日 / 自定义日历解析，调休补班 > 法定节假日 > 周末规则），
+ * 用户手动选择始终优先；加班时长按日期类型与工时自动推导，允许手改覆盖。
  * 草稿防丢：编辑中的内容防抖写入 localStorage（崩溃 / 误离开兜底），
  * 再次进入同页且与已保存内容确有差异时恢复（可一键放弃），保存成功后清除。
+ * 编辑器增强：Ctrl+S 保存、Markdown 快捷工具栏、Tab 缩进、复制 Markdown、预览切换。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft } from '@element-plus/icons-vue'
+import { ArrowLeft, CopyDocument } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, REPORT_TYPES, applyDailyTemplate, fmtDate } from '../config/reports'
 import { renderMarkdown } from '../utils/markdown'
-import { EMPTY_CALENDAR, parseDateSet, resolveDayType, type HolidayCalendar } from '@shared/holiday'
-import type { DayType, Report, ReportType } from '@shared/types'
+import { effectiveCalendar, resolveDayType } from '@shared/holiday'
+import { DEFAULT_SETTINGS } from '@shared/settings'
+import { defaultOvertime } from '@shared/overtime'
+import type { DayType, HolidayCalendarSettings, Report, ReportType } from '@shared/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,15 +38,18 @@ const periodEnd = ref('')
 const dayType = ref<DayType>('workday')
 const workHours = ref(0)
 const overtimeHours = ref(0)
+/** 正文（Markdown） */
 const content = ref('')
 /** 用户是否手动改过日期类型 / 工时（未改过则跟随智能默认） */
 const daytypeTouched = ref(false)
 const workHoursTouched = ref(false)
+/** 加班时长是否仍为自动推导（用户手动输入后锁定，不再随工时/日期类型重算） */
+const overtimeAuto = ref(true)
 const previewMode = ref<'edit' | 'preview'>('edit')
 /** AI 辅助标记：AI「采用并编辑」带入的初稿为 true；编辑已有记录沿用原值 */
 const aiAssisted = ref(false)
-/** 节假日与调休日历（设置维护，日期类型智能默认的数据源） */
-const calendar = ref<HolidayCalendar>({ holidays: new Set(EMPTY_CALENDAR.holidays), workdays: new Set(EMPTY_CALENDAR.workdays) })
+/** 节假日与调休设置（日期类型智能默认的数据源，按日期年份取生效日历） */
+const holidayCfg = ref<HolidayCalendarSettings>({ ...DEFAULT_SETTINGS.holidayCalendar })
 
 /* ---- 本地草稿（防丢） ---- */
 /** 保存中标记：防重复提交（非日报无同日唯一约束，连点会连建两条） */
@@ -59,8 +65,17 @@ interface DraftPayload {
   content: string
   aiAssisted?: boolean
 }
-/** 草稿键按「类型 + 页面 id」区分（new = 该类型的新建页共用一份） */
-const draftKey = computed(() => `moolog:draft:${type.value}:${String(route.params.id)}`)
+/**
+ * 草稿键：编辑已有记录按 id；新建按类型 + 触发入口（today/date/blank）区分，
+ * 避免「补昨天」的新建页恢复今天新写页的草稿。
+ */
+const draftEntry = computed(() => {
+  if (route.params.id !== 'new') return String(route.params.id)
+  if (type.value !== 'daily') return 'new'
+  if (route.query.date) return `new:${String(route.query.date)}`
+  return route.query.today ? 'new:today' : 'new:blank'
+})
+const draftKey = computed(() => `moolog:draft:${type.value}:${draftEntry.value}`)
 /** 装载 / 恢复期间挂起自动保存（避免回填触发写入） */
 let restoring = true
 let draftTimer: number | undefined
@@ -68,6 +83,11 @@ let draftTimer: number | undefined
 let savedSnapshot = ''
 /** 当前页面恢复了本地草稿（显示横幅，可放弃） */
 const draftRestored = ref(false)
+/** 最近一次自动保存时间（HH:mm，显示在工具栏） */
+const draftSavedAt = ref('')
+/** 新建日报的模板源（改日期时同步替换模板占位符） */
+const dailyTpl = ref('')
+let lastAppliedDate = ''
 
 function fieldsObj(): DraftPayload {
   return {
@@ -115,17 +135,31 @@ watch([title, periodStart, periodEnd, dayType, workHours, overtimeHours, content
   const key = draftKey.value
   const payload = JSON.stringify(fieldsObj())
   draftTimer = window.setTimeout(() => {
-    if (payload !== savedSnapshot) localStorage.setItem(key, payload)
+    if (payload !== savedSnapshot) {
+      localStorage.setItem(key, payload)
+      draftSavedAt.value = fmtClock(new Date())
+    }
   }, 600)
 })
+function fmtClock(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}`
+}
 
 /** 日期类型选项：由共享标签派生，避免两处维护 */
 const DAY_TYPE_OPTIONS = (Object.entries(DAY_TYPE_LABEL) as Array<[DayType, string]>).map(([value, label]) => ({ value, label }))
 
+/** 按日期取生效日历（默认内置国务院安排；自定义模式以用户文本为准） */
+function calendarOn(dateStr: string): { holidays: Set<string>; workdays: Set<string> } {
+  if (!dateStr) return { holidays: new Set(), workdays: new Set() }
+  return effectiveCalendar(holidayCfg.value, Number(dateStr.slice(0, 4)))
+}
+
 /** 日期类型提示文案 */
 const dateHint = computed(() => {
   if (daytypeTouched.value) return '已手动调整（法定节假日 / 调休补班以此为准）'
-  return '周末自动识别休息日；法定节假日与调休补班可在「设置 → 日报习惯」维护后自动识别'
+  const mode = holidayCfg.value.mode === 'custom' ? '自定义日历' : '内置节假日安排'
+  return `按${mode}自动识别（周末休息日、法定节假日、调休补班），可手动改`
 })
 
 /** 出勤区块标题：休息日来加班时给出明确场景提示 */
@@ -134,20 +168,17 @@ const attendanceTitle = computed(() => {
   return overtimeHours.value > 0 ? '当日出勤 · 休息日加班' : '当日出勤 · 未出勤'
 })
 
-/** 日期变化 → 智能默认日期类型（用户未手动改过时；按「节假日与调休」日历解析）；工时联动由下方 dayType watch 接管 */
+/** 日期变化 → 智能默认日期类型（用户未手动改过时；按生效节假日日历解析） */
 watch(
   () => periodStart.value,
   (ds) => {
     if (!isDaily.value || !ds) return
-    if (!daytypeTouched.value) dayType.value = resolveDayType(ds, calendar.value)
-  }
-)
-
-/** 日期类型切换（含智能默认触发）→ 工时跟随默认（工作日 8，休息日/节假日 0），除非用户改过工时 */
-watch(
-  () => dayType.value,
-  (t) => {
-    if (!workHoursTouched.value) workHours.value = defaultWorkHours(t)
+    if (!daytypeTouched.value) dayType.value = resolveDayType(ds, calendarOn(ds))
+    // 新建日报：内容仍是模板占位符渲染结果时，随日期更新 {{date}} / {{week}}
+    if (isNew.value && dailyTpl.value && content.value === applyDailyTemplate(dailyTpl.value, lastAppliedDate || fmtDate(new Date()))) {
+      content.value = applyDailyTemplate(dailyTpl.value, ds)
+      lastAppliedDate = ds
+    }
   }
 )
 
@@ -160,43 +191,122 @@ function defaultWorkHours(t: DayType): number {
 const hasOvertime = computed({
   get: () => overtimeHours.value > 0,
   set: (v: boolean) => {
-    overtimeHours.value = v ? Math.max(overtimeHours.value, 1) : 0
+    if (v) {
+      overtimeAuto.value = true
+      overtimeHours.value = Math.max(defaultOvertime(dayType.value, workHours.value), 0.5)
+    } else {
+      overtimeHours.value = 0
+      overtimeAuto.value = true
+    }
   }
 })
 
-/** 休息日 / 节假日打开加班开关时，若工时仍为 0 则按加班时长补上（来加班必然有时长） */
-watch(hasOvertime, (on) => {
-  if (on && dayType.value !== 'workday' && workHours.value === 0) workHours.value = overtimeHours.value
-})
+/** 日期类型切换（含智能默认触发）→ 工时跟随默认（工作日 8，休息日/节假日 0），除非用户改过工时；
+ *  若加班时长为自动推导，随之重算 */
+watch(
+  () => dayType.value,
+  (t) => {
+    if (!workHoursTouched.value) {
+      workHours.value = defaultWorkHours(t)
+    }
+    if (hasOvertime.value && overtimeAuto.value) {
+      overtimeHours.value = Math.max(defaultOvertime(t, workHours.value), 0.5)
+    }
+  }
+)
+
+/** 工时变化 → 若加班时长仍是自动推导且有加班，重算为「超出 8 小时部分 / 休息日全部工时」 */
+watch(
+  () => workHours.value,
+  (h) => {
+    if (hasOvertime.value && overtimeAuto.value) {
+      const ot = defaultOvertime(dayType.value, h)
+      if (ot > 0) overtimeHours.value = ot
+    }
+  }
+)
+
+/** 加班时长手动修改 → 锁定为手动值（不再自动跟随） */
+function onOvertimeManualChange(): void {
+  overtimeAuto.value = false
+}
+
+/** 校验提示：加班时长大于当日工时（工时 0 为未出勤，允许只记加班） */
+const overtimeExceeds = computed(() => isDaily.value && workHours.value > 0 && overtimeHours.value > workHours.value)
 
 /** Markdown 预览 HTML（DOMPurify 净化后渲染，正文与 AI 输出一律视为不可信输入） */
 const previewHtml = computed(() => renderMarkdown(content.value))
 
+/** 新建非日报：按类型预填当前统计期间（用户可改） */
+function currentPeriodFor(t: ReportType): { start: string; end: string } {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = now.getMonth()
+  const today = fmtDate(now)
+  const d = (yy: number, mm: number, dd: number) => fmtDate(new Date(yy, mm, dd))
+  if (t === 'weekly') {
+    const monday = new Date(now)
+    monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))
+    const sunday = new Date(monday)
+    sunday.setDate(monday.getDate() + 6)
+    return { start: fmtDate(monday), end: fmtDate(sunday) }
+  }
+  if (t === 'monthly') return { start: d(y, m, 1), end: d(y, m + 1, 0) }
+  if (t === 'quarterly') {
+    const q = Math.floor(m / 3) * 3
+    return { start: d(y, q, 1), end: d(y, q + 3, 0) }
+  }
+  if (t === 'halfYearly') {
+    const h = m < 6 ? 0 : 6
+    return { start: d(y, h, 1), end: d(y, h + 6, 0) }
+  }
+  if (t === 'yearly') return { start: d(y, 0, 1), end: d(y, 11, 31) }
+  return { start: today, end: today }
+}
+
 /**
- * 装载页面：基础数据（新建空表单 / 已有记录）→ AI 草稿（路由 state）或本地草稿。
+ * 装载页面：基础数据（新建空表单 / 已有记录）→ 本地草稿或 AI 草稿（路由 state）。
  * 装载完成后记下快照，供草稿判断「是否真的改过」。
  */
 async function load(): Promise<void> {
   restoring = true
   window.clearTimeout(draftTimer)
   draftRestored.value = false
+  draftSavedAt.value = ''
   previewMode.value = 'edit'
+  const cfg = await window.moolog.settings.get('holidayCalendar')
+  holidayCfg.value = cfg
   if (isNew.value) {
     reportId.value = null
     title.value = ''
     content.value = ''
     daytypeTouched.value = false
     workHoursTouched.value = false
+    overtimeAuto.value = true
     aiAssisted.value = false
     periodStart.value = ''
     periodEnd.value = ''
     if (isDaily.value) {
-      periodStart.value = route.query.today === '1' ? fmtDate(new Date()) : ''
+      // 触发入口带日期（写今日 / 补昨天 / 日历点选），否则留空由用户选
+      periodStart.value = route.query.date ? String(route.query.date) : route.query.today === '1' ? fmtDate(new Date()) : ''
       workHours.value = 8
       overtimeHours.value = 0
-      // 预填用户自定义日报模板（占位符按今天/所选日期替换；未配置则保持空白）
       const tpl = await window.moolog.settings.get('dailyTemplate')
-      content.value = applyDailyTemplate(tpl.content, periodStart.value || fmtDate(new Date()))
+      dailyTpl.value = tpl.content
+      lastAppliedDate = periodStart.value || fmtDate(new Date())
+      content.value = applyDailyTemplate(tpl.content, lastAppliedDate)
+      if (periodStart.value) {
+        dayType.value = resolveDayType(periodStart.value, calendarOn(periodStart.value))
+        if (!workHoursTouched.value) workHours.value = defaultWorkHours(dayType.value)
+      }
+    } else {
+      // 非日报新建：按类型预填当前周期区间
+      const p = currentPeriodFor(type.value)
+      periodStart.value = p.start
+      periodEnd.value = p.end
+      workHours.value = 0
+      overtimeHours.value = 0
+      dayType.value = 'workday'
     }
   } else {
     const id = Number(route.params.id)
@@ -217,12 +327,13 @@ async function load(): Promise<void> {
     aiAssisted.value = r.aiAssisted
     daytypeTouched.value = true // 编辑已有记录不覆盖用户上次的选择
     workHoursTouched.value = true
+    overtimeAuto.value = r.overtimeHours > 0 && Math.abs(r.overtimeHours - defaultOvertime(r.dayType, r.workHours)) < 0.001
   }
   savedSnapshot = JSON.stringify(fieldsObj())
 
   // AI 弹窗「采用并编辑」经路由 state 传入草稿：覆盖在基础数据之上（新建与已有日报都适用）；
   // 读完即清（防刷新重复带入）
-  const stateDraft = (history.state as { moologDraft?: Partial<DraftPayload> } | null)?.moologDraft
+  const stateDraft = (history.state as { moologDraft?: Partial<DraftPayload>; moologScratch?: string } | null)?.moologDraft
   if (stateDraft) {
     history.replaceState({ ...history.state, moologDraft: undefined }, '')
     applyDraft(stateDraft)
@@ -238,10 +349,31 @@ async function load(): Promise<void> {
       clearDraft()
     }
   }
+
+  // 速记一键带入：把速记条目追加到正文（新建 / 已有日报都适用；AI 帮写也可带入）
+  const stateScratch = (history.state as { moologScratch?: string } | null)?.moologScratch
+  if (stateScratch) {
+    history.replaceState({ ...history.state, moologScratch: undefined }, '')
+    appendScratch(stateScratch)
+  }
+
   // 等回填触发的 watcher 跑完再放开自动保存
   void nextTick(() => {
     restoring = false
   })
+}
+
+/** 把速记文本追加到日报正文（已有「## 今日速记」分节则追加到节内末尾） */
+function appendScratch(text: string): void {
+  const items = text.split('\n').map((s) => s.trim()).filter(Boolean)
+  if (!items.length) return
+  const block = items.map((s) => `- ${s}`).join('\n')
+  const base = content.value.trim()
+  if (base.includes('## 今日速记')) {
+    content.value = `${base}\n${block}`
+  } else {
+    content.value = `${base ? `${base}\n\n` : ''}## 今日速记\n${block}`
+  }
 }
 
 /** 放弃恢复的草稿：清掉后按已保存内容重新装载 */
@@ -255,6 +387,8 @@ async function save(): Promise<void> {
   if (saving.value) return
   if (!title.value.trim()) return void ElMessage.warning('请填写标题')
   if (!periodStart.value || (!isDaily.value && !periodEnd.value)) return void ElMessage.warning('请选择日期')
+  if (!isDaily.value && periodEnd.value < periodStart.value) return void ElMessage.warning('结束日期不能早于开始日期')
+  if (overtimeExceeds.value) return void ElMessage.warning('加班时长不能超过当日工作时长')
   if (!content.value.trim()) return void ElMessage.warning('请填写正文内容')
   saving.value = true
   try {
@@ -285,15 +419,83 @@ function back(): void {
   void router.push({ name: 'list', params: { type: type.value } })
 }
 
+/* ---- 编辑器增强：Ctrl+S、Markdown 工具栏、Tab 缩进、复制 ---- */
+const contentRef = ref<{ textarea?: HTMLTextAreaElement } | null>(null)
+
+/** 取正文 textarea 当前选区（无焦点则追加到末尾） */
+function selection(): { start: number; end: number; value: string } {
+  const ta = contentRef.value?.textarea
+  const value = content.value
+  if (!ta) return { start: value.length, end: value.length, value }
+  return { start: ta.selectionStart ?? value.length, end: ta.selectionEnd ?? value.length, value }
+}
+
+/** 在光标处插入 Markdown 片段（选中文本包裹） */
+function insertMarkdown(before: string, after = '', placeholder = ''): void {
+  previewMode.value = 'edit'
+  const { start, end, value } = selection()
+  const selected = value.slice(start, end) || placeholder
+  content.value = `${value.slice(0, start)}${before}${selected}${after}${value.slice(end)}`
+  const cursor = start + before.length + selected.length + after.length
+  void nextTick(() => {
+    const ta = contentRef.value?.textarea
+    if (ta) {
+      ta.focus()
+      ta.setSelectionRange(cursor, cursor)
+    }
+  })
+}
+
+/** 行首插入前缀（标题 / 列表 / 引用） */
+function insertLinePrefix(prefix: string, placeholder: string): void {
+  previewMode.value = 'edit'
+  const { start, end, value } = selection()
+  const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+  const selected = value.slice(lineStart, Math.max(end, start)) || placeholder
+  const lines = selected.split('\n').map((l) => `${prefix}${l}`).join('\n')
+  content.value = `${value.slice(0, lineStart)}${lines}${value.slice(Math.max(end, start))}`
+  const cursor = lineStart + lines.length
+  void nextTick(() => {
+    const ta = contentRef.value?.textarea
+    if (ta) {
+      ta.focus()
+      ta.setSelectionRange(cursor, cursor)
+    }
+  })
+}
+
+/** Tab 键：在正文缩进两个空格 */
+function onTab(): void {
+  insertMarkdown('  ', '', '')
+}
+
+async function copyMarkdown(): Promise<void> {
+  if (!content.value.trim()) return void ElMessage.warning('正文为空')
+  try {
+    await navigator.clipboard.writeText(content.value)
+    ElMessage.success('已复制 Markdown')
+  } catch {
+    ElMessage.error('复制失败，请手动选择正文复制')
+  }
+}
+
+/** Ctrl+S / Cmd+S 保存（页面内生效） */
+function onKeydown(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    void save()
+  }
+}
+
 onMounted(() => {
   void load()
-  // 节假日与调休日历（日期类型智能默认的数据源）
-  void window.moolog.settings.get('holidayCalendar').then((cfg) => {
-    calendar.value = { holidays: parseDateSet(cfg.holidays), workdays: parseDateSet(cfg.workdays) }
-  })
+  window.addEventListener('keydown', onKeydown)
 })
 watch(() => route.fullPath, () => void load())
-onBeforeUnmount(() => window.clearTimeout(draftTimer))
+onBeforeUnmount(() => {
+  window.clearTimeout(draftTimer)
+  window.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <style scoped>
@@ -377,6 +579,10 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
   border-color: var(--primary-tint-2);
   background: var(--primary-tint);
 }
+.ot-box.exceed {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
 .ot-text {
   font-size: 13px;
   color: var(--text-secondary);
@@ -385,6 +591,7 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
 .ot-box.on .ot-text { color: var(--primary); font-weight: 600 }
 .ot-input { flex: 1; min-width: 110px }
 .ot-placeholder { font-size: 12px; color: var(--text-muted) }
+.ot-warn { font-size: 11.5px; color: var(--danger); margin-top: 5px }
 
 /* 草稿恢复横幅 */
 .draft-banner {
@@ -411,16 +618,67 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
   align-items: center;
   justify-content: space-between;
   width: 100%;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.content-label-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .req {
   color: var(--danger);
   font-style: normal;
   margin-right: 4px;
 }
+.draft-status {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.content-label-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 /* 预览框撑满表单宽度（表单项内容区是 flex 容器，默认会收缩成内容宽） */
 .md-preview {
   width: 100%;
   box-sizing: border-box;
+}
+/* Markdown 工具栏：轻量图标文字按钮，跟随主题 */
+.md-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border-light);
+  border-radius: 9px;
+  background: var(--thead-bg);
+}
+.md-tool {
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.md-tool:hover {
+  background: var(--primary-tint);
+  color: var(--primary);
+}
+.md-tool-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-right: 4px;
 }
 
 @media (max-width: 900px) {
@@ -433,8 +691,9 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
   <div>
     <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 20px">
       <el-button :icon="ArrowLeft" text style="padding: 6px 8px" @click="back">返回</el-button>
-      <h2 style="font-size: 26px; font-weight: 800; letter-spacing: -.04em; margin: 0">{{ pageTitle }}</h2>
+      <h2 style="font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 0">{{ pageTitle }}</h2>
       <span v-if="aiAssisted && !isNew" class="ai-tag" title="初稿由 AI 辅助生成">✨ AI 初稿</span>
+      <span style="margin-left: auto; font-size: 11.5px; color: var(--text-muted)">Ctrl+S 保存</span>
     </div>
 
     <div v-if="draftRestored" class="draft-banner">
@@ -499,25 +758,27 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
 
               <div class="ot-cell">
                 <div class="ot-label">加班</div>
-                <div class="ot-box" :class="{ on: hasOvertime }">
+                <div class="ot-box" :class="{ on: hasOvertime, exceed: overtimeExceeds }">
                   <el-switch v-model="hasOvertime" />
                   <span class="ot-text">{{ hasOvertime ? '有加班' : '无加班' }}</span>
                   <el-input-number
                     v-if="hasOvertime"
                     v-model="overtimeHours"
                     :min="0.5"
-                    :max="12"
+                    :max="24"
                     :step="0.5"
                     :precision="1"
                     controls-position="right"
                     class="ot-input"
+                    @change="onOvertimeManualChange"
                   />
-                  <span v-else class="ot-placeholder">打开开关填时长</span>
+                  <span v-else class="ot-placeholder">打开开关自动算加班时长</span>
                 </div>
+                <div v-if="overtimeExceeds" class="ot-warn">加班时长（{{ overtimeHours }}h）不能超过当日工时（{{ workHours }}h）</div>
               </div>
             </div>
 
-            <div class="block-foot">{{ attendanceTitle }} · 加班只记超出正常工时的部分，统计时按日期类型自动折算</div>
+            <div class="block-foot">{{ attendanceTitle }} · 打开加班开关后按日期类型自动预填（工作日 = 工时 − 8，休息日 / 节假日 = 全部工时），可手动修改；统计时按日期类型折算</div>
           </section>
         </template>
 
@@ -525,7 +786,7 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
         <section v-else class="form-block">
           <div class="block-head">
             <span class="block-title">统计期间</span>
-            <span class="block-note">该报告覆盖的日期范围</span>
+            <span class="block-note">该报告覆盖的日期范围（新建时已按类型预填当前周期，可修改）</span>
           </div>
           <div class="block-grid two">
             <el-form-item label="开始日期" required>
@@ -540,25 +801,42 @@ onBeforeUnmount(() => window.clearTimeout(draftTimer))
         <el-form-item class="content-item">
           <template #label>
             <div class="content-label">
-              <span><i class="req">*</i>正文（Markdown）</span>
-              <el-segmented
-                :model-value="previewMode"
-                :options="[
-                  { label: '编辑', value: 'edit' },
-                  { label: '预览', value: 'preview' }
-                ]"
-                @change="(v: unknown) => (previewMode = v as 'edit' | 'preview')"
-              />
+              <div class="content-label-left">
+                <span><i class="req">*</i>正文（Markdown）</span>
+                <span v-if="draftSavedAt" class="draft-status">草稿已自动保存 {{ draftSavedAt }}</span>
+              </div>
+              <div class="content-label-right">
+                <el-button link type="primary" :icon="CopyDocument" @click="copyMarkdown">复制</el-button>
+                <el-segmented
+                  :model-value="previewMode"
+                  :options="[
+                    { label: '编辑', value: 'edit' },
+                    { label: '预览', value: 'preview' }
+                  ]"
+                  @change="(v: unknown) => (previewMode = v as 'edit' | 'preview')"
+                />
+              </div>
             </div>
           </template>
+          <div v-if="previewMode === 'edit'" class="md-toolbar">
+            <button class="md-tool" title="二级标题" @click="insertLinePrefix('## ', '小标题')">H2</button>
+            <button class="md-tool" title="无序列表" @click="insertLinePrefix('- ', '列表项')">列表</button>
+            <button class="md-tool" title="加粗" @click="insertMarkdown('**', '**', '加粗文字')"><b>B</b></button>
+            <button class="md-tool" title="行内代码" @click="insertMarkdown('`', '`', 'code')">{ }</button>
+            <button class="md-tool" title="代码块" @click="insertMarkdown('\n```\n', '\n```\n', 'code')">代码块</button>
+            <button class="md-tool" title="表格" @click="insertMarkdown('\n| 指标 | 优化前 | 优化后 |\n| --- | --- | --- |\n| ', ' |  |  |\n', '')">表格</button>
+            <span class="md-tool-hint">Tab 缩进两步</span>
+          </div>
           <el-input
             v-if="previewMode === 'edit'"
+            ref="contentRef"
             v-model="content"
             type="textarea"
             :rows="14"
             spellcheck="false"
             placeholder="## 今日完成&#10;- 完成了……&#10;&#10;## 明日计划&#10;- 计划……&#10;&#10;## 问题与风险&#10;- 无"
             style="font-family: inherit"
+            @keydown.tab.prevent="onTab"
           />
           <div v-else class="md-preview" v-html="previewHtml" />
         </el-form-item>

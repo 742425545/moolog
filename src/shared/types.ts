@@ -136,14 +136,27 @@ export interface AiSettings {
   model: string
 }
 
+/** 列表展示风格：经典表格 / 时间线 / 双栏主从 / 日报日历 */
+export type ListStyle = 'table' | 'timeline' | 'split' | 'calendar'
+
 /** 外观设置（settings 表 key='appearance' 的 JSON 值） */
 export interface AppearanceSettings {
   /** 主题色调 */
   theme: 'light' | 'dark' | 'cream' | 'green'
   /** 界面布局（二期开放 topnav） */
   layout: 'sidebar' | 'topnav'
-  /** 列表风格（二期开放 timeline / split） */
-  listStyle: 'table' | 'timeline' | 'split'
+  /** 列表风格（日报支持日历视图；其他类型回退表格） */
+  listStyle: ListStyle
+}
+
+/** 系统与托盘设置（settings 表 key='system' 的 JSON 值） */
+export interface SystemSettings {
+  /** 开机自动启动（仅安装版生效） */
+  autoStart: boolean
+  /** 关闭主窗口时最小化到系统托盘，而不是退出应用 */
+  closeToTray: boolean
+  /** 启用全局速记快捷键 Ctrl+Shift+M */
+  globalShortcut: boolean
 }
 
 /** 默认附加 Prompt（settings 表 key='prompt' 的 JSON 值） */
@@ -192,6 +205,8 @@ export interface ReminderSettings {
   enabled: boolean
   /** 下班时间 HH:mm（24 小时制，各公司不同可自行调整），到点且当天未写日报时弹系统通知 */
   offWorkTime: string
+  /** 仅工作日（含调休补班日）提醒；周末与法定节假日不打扰 */
+  onlyWorkdays: boolean
 }
 
 /** 日报模板设置（settings 表 key='dailyTemplate' 的 JSON 值） */
@@ -214,10 +229,72 @@ export interface BackupSettings {
 
 /** 节假日与调休设置（settings 表 key='holidayCalendar' 的 JSON 值）：每行一个 YYYY-MM-DD，# 后为备注 */
 export interface HolidayCalendarSettings {
-  /** 法定节假日日期（识别为 holiday，3 倍加班口径） */
+  /** builtin = 使用随版本内置的国务院放假安排；custom = 使用下面两份自定义文本 */
+  mode: 'builtin' | 'custom'
+  /** 自定义：法定节假日日期（识别为 holiday，3 倍加班口径） */
   holidays: string
-  /** 调休补班日（本是周末但需上班，识别为 workday） */
+  /** 自定义：调休补班日（本是周末但需上班，识别为 workday） */
   workdays: string
+}
+
+/** 备份目录中的一个 .db 文件（设置 → 数据与备份 的备份中心展示用） */
+export interface BackupFileInfo {
+  /** 文件名 */
+  name: string
+  /** 绝对路径（主进程直接使用，不在渲染层拼接） */
+  path: string
+  /** 字节数 */
+  size: number
+  /** 最后修改时间 YYYY-MM-DD HH:mm */
+  modifiedAt: string
+  /** auto=每日自动备份；snapshot=还原前防呆快照；manual=手动备份或其他 .db */
+  kind: 'auto' | 'snapshot' | 'manual'
+}
+
+/** 报表周期重叠查询入参（AI 采用总结类报告时查找同周期已有报告） */
+export interface ReportOverlapQuery {
+  /** 报表类型 */
+  type: ReportType
+  /** 周期起点 YYYY-MM-DD（含） */
+  fromDate: string
+  /** 周期终点 YYYY-MM-DD（含） */
+  toDate: string
+}
+
+/** 加班统计页的辅助洞察（日均 / 有加班天数 / 单月最高 / 连续记录） */
+export interface OvertimeInsights {
+  /** 时间段内有日报的天数 */
+  recordedDays: number
+  /** 其中加班时长 > 0 的天数 */
+  overtimeDays: number
+  /** 日均加班时长（总加班 ÷ 有日报天数，小时） */
+  avgDaily: number
+  /** 单月加班最高时长（小时） */
+  maxMonth: number
+  /** 单月最高的年月 YYYY-MM；无数据为空串 */
+  maxMonthYm: string
+  /** 截至今天（今天未写则截至昨天）的连续记录天数（不随筛选范围变化） */
+  streak: number
+}
+
+/** AI 生成前素材预算预览：让用户知道真实会发给模型的日报篇数 */
+export interface AiMaterialPreview {
+  /** 时间段内日报总篇数 */
+  total: number
+  /** 经篇幅预算后实际纳入 prompt 的篇数 */
+  kept: number
+  /** 因总预算被整篇省略的最早天数 */
+  omitted: number
+  /** 是否有单篇正文被截断 */
+  truncated: boolean
+}
+
+/** 主进程 → 渲染层的导航事件（托盘 / 通知 / 全局快捷键触发） */
+export interface NavigateEvent {
+  /** open-today=打开今日日报；open-scratch=打开始速记；open-settings=打开设置；close-to-tray-hint=首次关闭到托盘提示 */
+  action: 'open-today' | 'open-scratch' | 'open-settings' | 'close-to-tray-hint'
+  /** action=open-settings 时的目标分类 */
+  tab?: string
 }
 
 /**

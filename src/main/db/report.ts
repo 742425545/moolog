@@ -6,14 +6,16 @@ import type { DatabaseType } from './types'
 import type {
   DayType,
   MonthlyOvertime,
+  OvertimeInsights,
   OvertimeSummary,
   PageResult,
   Report,
   ReportListQuery,
+  ReportOverlapQuery,
   ReportSaveRequest
 } from '../../shared/types'
 import { resolveDayType, type HolidayCalendar } from '../../shared/holiday'
-import { defaultOvertime } from '../../shared/overtime'
+import { calcStreak, defaultOvertime } from '../../shared/overtime'
 
 /** 建表 + 列迁移（幂等，可重复执行；老库自动补新列） */
 export function migrate(db: DatabaseType): void {
@@ -259,4 +261,103 @@ export function overtimeByMonth(db: DatabaseType, from?: string, to?: string): M
     map.get(r.ym)![r.day_type] += r.hours
   }
   return [...map.values()]
+}
+
+/**
+ * 加班统计辅助洞察：日均加班、有加班天数、单月最高、连续记录天数。
+ * 连续记录按全部日报日期计算（不随筛选范围变化）；今天没写从昨天起算。
+ */
+export function overtimeInsights(db: DatabaseType, from?: string, to?: string, today?: string): OvertimeInsights {
+  const rows = db
+    .prepare(`SELECT period_start, overtime_hours FROM report
+              WHERE type='daily' AND period_start >= COALESCE(@from, '') AND period_start <= COALESCE(@to, '9999-12-31')`)
+    .all({ from, to }) as Array<{ period_start: string; overtime_hours: number }>
+  let total = 0
+  let overtimeDays = 0
+  for (const r of rows) {
+    total += r.overtime_hours
+    if (r.overtime_hours > 0) overtimeDays++
+  }
+  const months = overtimeByMonth(db, from, to)
+  let maxMonth = 0
+  let maxMonthYm = ''
+  for (const m of months) {
+    const sum = m.workday + m.weekend + m.holiday
+    if (sum > maxMonth) {
+      maxMonth = sum
+      maxMonthYm = m.ym
+    }
+  }
+  const allDates = db
+    .prepare(`SELECT period_start FROM report WHERE type='daily'`)
+    .all() as Array<{ period_start: string }>
+  const day = today ?? todayStr()
+  const streak = calcStreak(new Set(allDates.map((r) => r.period_start)), day)
+  return {
+    recordedDays: rows.length,
+    overtimeDays,
+    avgDaily: rows.length ? total / rows.length : 0,
+    maxMonth,
+    maxMonthYm,
+    streak
+  }
+}
+
+/** 本地今天 YYYY-MM-DD */
+function todayStr(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/**
+ * 查找与指定周期重叠的同类报告（AI 生成总结类报告采用前提示覆盖 / 另存）。
+ * 重叠条件：newStart <= period_end 且 newEnd >= period_start（含边界）。
+ */
+export function findOverlappingReports(db: DatabaseType, q: ReportOverlapQuery): Report[] {
+  const rows = db
+    .prepare(`SELECT * FROM report WHERE type = @type AND period_start <= @toDate AND period_end >= @fromDate
+              ORDER BY period_start DESC, id DESC`)
+    .all({ type: q.type, fromDate: q.fromDate, toDate: q.toDate }) as Record<string, unknown>[]
+  return rows.map(rowToReport)
+}
+
+/**
+ * 老库遗留的同日重复日报分组（migrate 时若存在重复会跳过一天一篇唯一索引），
+ * 供设置页提示并给出一键清理入口。
+ */
+export function duplicateDailyGroups(db: DatabaseType): Array<{ date: string; count: number }> {
+  return db
+    .prepare(`SELECT period_start AS date, COUNT(*) AS count FROM report
+              WHERE type='daily' GROUP BY period_start HAVING COUNT(*) > 1 ORDER BY period_start ASC`)
+    .all() as Array<{ date: string; count: number }>
+}
+
+/**
+ * 清理某一天的多余重复日报，仅保留最新更新的一篇（修复老库遗留重复数据用）。
+ * 返回删除篇数。
+ */
+export function dedupeDailyReports(db: DatabaseType, date: string): number {
+  const rows = db
+    .prepare(`SELECT id FROM report WHERE type='daily' AND period_start = ? ORDER BY updated_at DESC, id DESC`)
+    .all(date) as Array<{ id: number }>
+  if (rows.length <= 1) return 0
+  const keep = rows[0].id
+  const r = db.prepare(`DELETE FROM report WHERE type='daily' AND period_start = ? AND id <> ?`).run(date, keep)
+  return r.changes
+}
+
+/**
+ * 全局搜索（Ctrl+K）：跨所有报表类型按标题 / 正文关键词匹配，按更新时间倒序取前 limit 条。
+ * 空关键词返回空数组（由调用方决定是否展示最近报告）。
+ */
+export function searchReports(db: DatabaseType, keyword: string, limit = 20): Report[] {
+  const kw = keyword.trim()
+  if (!kw) return []
+  const pattern = `%${kw.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+  const rows = db
+    .prepare(`SELECT * FROM report WHERE (title LIKE @kw ESCAPE '\\' OR content LIKE @kw ESCAPE '\\')
+              ORDER BY updated_at DESC, id DESC LIMIT @limit`)
+    .all({ kw: pattern, limit: Math.min(50, Math.max(1, limit)) }) as Record<string, unknown>[]
+  return rows.map(rowToReport)
 }

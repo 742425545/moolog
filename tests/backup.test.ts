@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { selectExpiredBackups } from '../src/shared/backup'
+import { classifyBackupFile, selectExpiredBackups, selectExpiredSnapshots, SNAPSHOT_KEEP } from '../src/shared/backup'
 
 describe('selectExpiredBackups 滚动清理', () => {
   const files = [
@@ -33,6 +33,31 @@ describe('selectExpiredBackups 滚动清理', () => {
 
   it('空目录安全', () => {
     expect(selectExpiredBackups([], 7)).toEqual([])
+  })
+})
+
+describe('还原前快照滚动清理与分类', () => {
+  it('快照只保留最近 keepCount 份，超出删最旧', () => {
+    const files = [
+      'moolog-before-restore-20260101-120000.db',
+      'moolog-before-restore-20260102-120000.db',
+      'moolog-before-restore-20260103-120000.db',
+      'moolog-before-restore-20260104-120000.db',
+      'moolog-20260103.db',
+      'readme.txt'
+    ]
+    expect(selectExpiredSnapshots(files)).toEqual(['moolog-before-restore-20260101-120000.db'])
+    expect(selectExpiredSnapshots(files).length).toBe(4 - SNAPSHOT_KEEP)
+  })
+
+  it('快照不足保留份数时不删', () => {
+    expect(selectExpiredSnapshots(['moolog-before-restore-20260101-120000.db'])).toEqual([])
+  })
+
+  it('备份文件分类：自动 / 快照 / 手动（其他 .db）', () => {
+    expect(classifyBackupFile('moolog-20260103.db')).toBe('auto')
+    expect(classifyBackupFile('moolog-before-restore-20260101-120000.db')).toBe('snapshot')
+    expect(classifyBackupFile('moolog-backup-20260101.db')).toBe('manual')
   })
 })
 

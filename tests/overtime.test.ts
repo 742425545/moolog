@@ -1,6 +1,6 @@
-/** 加班口径纯函数单测：时薪换算与默认加班时长推导 */
+/** 加班口径纯函数单测：时薪换算、默认加班时长与连续记录 */
 import { describe, expect, it } from 'vitest'
-import { LEGAL_MONTHLY_OVERTIME, defaultOvertime, monthlyToHourly } from '../src/shared/overtime'
+import { LEGAL_MONTHLY_OVERTIME, calcStreak, defaultOvertime, monthlyToHourly } from '../src/shared/overtime'
 
 describe('monthlyToHourly 时薪换算', () => {
   it('月薪 ÷ 21.75 天 ÷ 8 小时', () => {
@@ -24,5 +24,25 @@ describe('defaultOvertime 默认加班时长', () => {
   })
   it('法定红线常量', () => {
     expect(LEGAL_MONTHLY_OVERTIME).toBe(36)
+  })
+})
+
+describe('calcStreak 连续记录天数', () => {
+  const set = (dates: string[]) => new Set(dates)
+  it('今天已写：从今天往回连续计数', () => {
+    expect(calcStreak(set(['2026-12-16', '2026-12-17', '2026-12-18']), '2026-12-18')).toBe(3)
+  })
+  it('今天未写但昨天写了：从昨天起算，不断签', () => {
+    expect(calcStreak(set(['2026-12-16', '2026-12-17']), '2026-12-18')).toBe(2)
+  })
+  it('昨天也没写：连续记录为 0', () => {
+    expect(calcStreak(set(['2026-12-15', '2026-12-16']), '2026-12-18')).toBe(0)
+  })
+  it('跨月 / 跨年连续正确', () => {
+    expect(calcStreak(set(['2025-12-30', '2025-12-31', '2026-01-01']), '2026-01-01')).toBe(3)
+    expect(calcStreak(set(['2026-02-28', '2026-03-01']), '2026-03-01')).toBe(2)
+  })
+  it('空集合为 0', () => {
+    expect(calcStreak(set([]), '2026-12-18')).toBe(0)
   })
 })

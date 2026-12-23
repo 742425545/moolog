@@ -10,7 +10,8 @@ import type {
   HolidayCalendarSettings,
   PromptSettings,
   ReminderSettings,
-  StatsSettings
+  StatsSettings,
+  SystemSettings
 } from './types'
 import { DEFAULT_STATS } from './overtime'
 
@@ -24,6 +25,7 @@ export interface SettingsMap {
   dailyTemplate: DailyTemplateSettings
   backup: BackupSettings
   holidayCalendar: HolidayCalendarSettings
+  system: SystemSettings
 }
 
 /** 设置键联合类型 */
@@ -35,8 +37,9 @@ export const DEFAULT_SETTINGS: SettingsMap = {
   appearance: { theme: 'green', layout: 'sidebar', listStyle: 'table' },
   prompt: { extra: '语言简洁务实，多用动词开头；量化成果优先；不夸大、不虚构未做的事。' },
   stats: { ...DEFAULT_STATS, multiplier: { ...DEFAULT_STATS.multiplier } },
-  reminder: { enabled: false, offWorkTime: '18:00' },
+  reminder: { enabled: false, offWorkTime: '18:00', onlyWorkdays: true },
   dailyTemplate: { content: '' },
   backup: { enabled: true, keepCount: 7, dir: '', time: '' },
-  holidayCalendar: { holidays: '', workdays: '' }
+  holidayCalendar: { mode: 'builtin', holidays: '', workdays: '' },
+  system: { autoStart: false, closeToTray: true, globalShortcut: true }
 }

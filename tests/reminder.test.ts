@@ -1,10 +1,10 @@
 /** 下班写日报提醒判定单测（纯函数，时间由入参注入） */
 import { describe, expect, it } from 'vitest'
-import { dueForDailyRun, shouldRemind, toDateStr } from '../src/shared/reminder'
+import { dueForDailyRun, shouldRemind, shouldRunDailyBackup, toDateStr } from '../src/shared/reminder'
 import type { ReminderSettings } from '../src/shared/types'
 
-/** 构造启用状态的提醒设置 */
-const on = (offWorkTime = '18:00'): ReminderSettings => ({ enabled: true, offWorkTime })
+/** 构造启用状态的提醒设置（默认仅工作日） */
+const on = (offWorkTime = '18:00', onlyWorkdays = true): ReminderSettings => ({ enabled: true, offWorkTime, onlyWorkdays })
 
 describe('shouldRemind 下班提醒判定', () => {
   it('到下班时间且当天无日报 → 提醒', () => {
@@ -28,11 +28,42 @@ describe('shouldRemind 下班提醒判定', () => {
   })
 
   it('未启用 → 不提醒', () => {
-    expect(shouldRemind({ settings: { enabled: false, offWorkTime: '18:00' }, now: new Date(2026, 11, 18, 19, 0), hasTodayReport: false, remindedToday: false })).toBe(false)
+    expect(shouldRemind({ settings: { enabled: false, offWorkTime: '18:00', onlyWorkdays: true }, now: new Date(2026, 11, 18, 19, 0), hasTodayReport: false, remindedToday: false })).toBe(false)
   })
 
   it('下班时间格式非法 → 不提醒（容错）', () => {
     expect(shouldRemind({ settings: on('加班后'), now: new Date(2026, 11, 18, 19, 0), hasTodayReport: false, remindedToday: false })).toBe(false)
+  })
+
+  it('仅工作日开启时，周末 / 法定节假日（isWorkday=false）不提醒', () => {
+    expect(
+      shouldRemind({ settings: on(), now: new Date(2026, 11, 19, 19, 0), hasTodayReport: false, remindedToday: false, isWorkday: false })
+    ).toBe(false)
+  })
+
+  it('关闭仅工作日限制后，周末也提醒', () => {
+    expect(
+      shouldRemind({ settings: on('18:00', false), now: new Date(2026, 11, 19, 19, 0), hasTodayReport: false, remindedToday: false, isWorkday: false })
+    ).toBe(true)
+  })
+})
+
+describe('shouldRunDailyBackup 自动备份漏备修复', () => {
+  const now = new Date(2026, 11, 18, 9, 0)
+  it('当天首次启动（catchUp）且尚未备份 → 即使未到设定时间也补备', () => {
+    // 用户 9 点开机、18 点关机，备份时间设 20:00：不能等到晚上（那时应用已关）才备份
+    expect(shouldRunDailyBackup({ existsToday: false, catchUp: true, time: '20:00', now })).toBe(true)
+  })
+  it('当天已备份 → 不再重复', () => {
+    expect(shouldRunDailyBackup({ existsToday: true, catchUp: true, time: '', now })).toBe(false)
+    expect(shouldRunDailyBackup({ existsToday: true, catchUp: false, time: '20:00', now: new Date(2026, 11, 18, 21, 0) })).toBe(false)
+  })
+  it('应用跨夜持续运行：未到设定时间不备，到点且未备份才备', () => {
+    expect(shouldRunDailyBackup({ existsToday: false, catchUp: false, time: '20:00', now })).toBe(false)
+    expect(shouldRunDailyBackup({ existsToday: false, catchUp: false, time: '20:00', now: new Date(2026, 11, 18, 20, 0) })).toBe(true)
+  })
+  it('设定时间留空（立即备份）→ 跨夜也立即备', () => {
+    expect(shouldRunDailyBackup({ existsToday: false, catchUp: false, time: '', now })).toBe(true)
   })
 })
 

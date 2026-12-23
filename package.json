@@ -1,6 +1,6 @@
 {
   "name": "moolog",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MooLog 牛马日志 —— 打工人自己的工作日志：日报/周报/月度/季度总结，AI 辅助生成，导出 Word",
   "main": "./out/main/index.js",
   "repository": {

@@ -10,7 +10,7 @@ import type { DatabaseType } from '../db/types'
 import { REPORT_TYPE_LABEL } from '@shared/labels'
 import { capMaterial } from './ai-material'
 import { consumeSse } from './sse'
-import type { AiGenerateRequest, AiProtocol, AiSettings, PromptSettings } from '@shared/types'
+import type { AiGenerateRequest, AiMaterialPreview, AiProtocol, AiSettings, PromptSettings } from '@shared/types'
 
 /** 流式回调：kind=chunk 携带增量文本；done/error 结束（done 可携带 notice 提示） */
 export type StreamCallback = (event: {
@@ -217,6 +217,13 @@ export async function generateReport(
     if (watchdog) clearTimeout(watchdog)
     activeControllers.delete(requestId)
   }
+}
+
+/** 素材预算预览：真实会纳入 prompt 的日报篇数（避免弹窗显示「全部作为上下文」误导用户） */
+export function previewMaterial(db: DatabaseType, fromDate: string, toDate: string): AiMaterialPreview {
+  const material = listDailyMaterial(db, fromDate, toDate)
+  const { kept, omittedCount, anyTruncated } = capMaterial(material)
+  return { total: material.length, kept: kept.length, omitted: omittedCount, truncated: anyTruncated }
 }
 
 /** 取消一次进行中的生成 */

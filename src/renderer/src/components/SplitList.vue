@@ -10,7 +10,7 @@ import type { Report } from '@shared/types'
 
 const props = defineProps<{ items: Report[]; type: string }>()
 const selectedId = defineModel<number | null>('selectedId', { default: null })
-const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report): void; (e: 'delete', r: Report): void }>()
+const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report): void; (e: 'exportMd', r: Report): void; (e: 'delete', r: Report): void }>()
 
 const isDaily = computed(() => props.type === 'daily')
 
@@ -63,6 +63,7 @@ watch(current, () => { if (scrollRef.value) scrollRef.value.scrollTop = 0 })
       <div ref="scrollRef" class="sd-content md-preview" v-html="previewHtml" />
       <div class="sd-actions">
         <!-- 日报内容短不提供导出，仅总结类报表导出 Word -->
+        <el-button @click="emit('exportMd', current)">导出 Markdown</el-button>
         <el-button v-if="!isDaily" @click="emit('export', current)">导出 Word</el-button>
         <el-button type="danger" plain @click="emit('delete', current)">删除</el-button>
         <el-button type="primary" @click="emit('open', current)">编辑</el-button>

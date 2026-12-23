@@ -13,6 +13,8 @@ export interface ReminderCheck {
   hasTodayReport: boolean
   /** 调度器内存态：今天是否已提醒过 */
   remindedToday: boolean
+  /** 今天是否应提醒（工作日 / 调休补班日；由调用方按节假日日历解析后传入，默认 true 兼容旧调用） */
+  isWorkday?: boolean
 }
 
 /** 日期 → YYYY-MM-DD（本地时区） */
@@ -21,13 +23,28 @@ export function toDateStr(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-/** 是否应弹提醒：启用 && 已到下班时间 && 今天没日报 && 今天没提醒过 */
+/** 是否应弹提醒：启用 && 今天应提醒（工作日口径） && 已到下班时间 && 今天没日报 && 今天没提醒过 */
 export function shouldRemind(check: ReminderCheck): boolean {
   const { settings, now } = check
   if (!settings.enabled || check.hasTodayReport || check.remindedToday) return false
+  // 仅工作日提醒（默认开启）：周末 / 法定节假日不打扰；用户可在设置里关闭
+  if (settings.onlyWorkdays !== false && check.isWorkday === false) return false
   const m = /^(\d{1,2}):(\d{2})$/.exec(settings.offWorkTime.trim())
   if (!m) return false
   return now.getHours() * 60 + now.getMinutes() >= Number(m[1]) * 60 + Number(m[2])
+}
+
+/**
+ * 自动备份是否应执行（修复漏备）：
+ * - 当天尚未备份且是当天首次启动/检查 → 立即补备（不再等设定时间）：
+ *   用户常在上班时段开应用（9:00–18:00），若备份时间设 20:00 只按到点判断，
+ *   当天永远等不到那一刻、第二天重复同样情况；
+ * - 应用跨夜持续运行：过了设定时间（dueForDailyRun）且当天还没备份 → 执行。
+ * 调用方需判重（今天文件已存在即跳过）。
+ */
+export function shouldRunDailyBackup(opts: { existsToday: boolean; catchUp: boolean; time: string; now: Date }): boolean {
+  if (opts.existsToday) return false
+  return opts.catchUp || dueForDailyRun(opts.time, opts.now)
 }
 
 /**

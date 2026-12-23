@@ -3,6 +3,7 @@
  * 加班统计：以「该拿多少加班费」为核心。
  * 时薪 = 月薪 ÷ 21.75 天 ÷ 8 小时（劳社部发〔2008〕3 号法定口径），用户只需填月薪。
  * 加班费 = Σ(各类型加班时长 × 倍率) × 时薪（劳动合同法第四十四条 1.5 / 2 / 3 倍）。
+ * 辅助洞察：日均加班 / 有加班天数 / 单月最高 / 连续记录；说明「估算仅供参考」。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -13,7 +14,7 @@ import { DEFAULT_SETTINGS } from '@shared/settings'
 import { monthlyToHourly } from '@shared/overtime'
 import { toPlain } from '../utils/plain'
 import { useActivateRefresh } from '../composables/useActivateRefresh'
-import type { MonthlyOvertime, OvertimeSummary, StatsSettings } from '@shared/types'
+import type { MonthlyOvertime, OvertimeInsights, OvertimeSummary, StatsSettings } from '@shared/types'
 
 const router = useRouter()
 
@@ -26,6 +27,7 @@ const customTo = ref('')
 const hasCustom = computed(() => !!(customFrom.value && customTo.value))
 const summary = ref<OvertimeSummary>({ count: 0, workTotal: 0, total: 0, workday: 0, weekend: 0, holiday: 0 })
 const months = ref<MonthlyOvertime[]>([])
+const insights = ref<OvertimeInsights>({ recordedDays: 0, overtimeDays: 0, avgDaily: 0, maxMonth: 0, maxMonthYm: '', streak: 0 })
 const statsSettings = ref<StatsSettings>({ ...DEFAULT_SETTINGS.stats, multiplier: { ...DEFAULT_SETTINGS.stats.multiplier } })
 
 /** 当前生效的范围参数 */
@@ -40,13 +42,16 @@ let loadSeq = 0
 
 async function load(): Promise<void> {
   const seq = ++loadSeq
-  const [s, m] = await Promise.all([
-    window.moolog.stats.summary(rangeArgs.value.from, rangeArgs.value.to),
-    window.moolog.stats.byMonth(rangeArgs.value.from, rangeArgs.value.to)
+  const args = rangeArgs.value
+  const [s, m, i] = await Promise.all([
+    window.moolog.stats.summary(args.from, args.to),
+    window.moolog.stats.byMonth(args.from, args.to),
+    window.moolog.stats.insights(args.from, args.to)
   ])
   if (seq !== loadSeq) return
   summary.value = s
   months.value = m
+  insights.value = i
 }
 
 function pickRange(i: number): void {
@@ -104,6 +109,17 @@ async function refresh(): Promise<void> {
 }
 onMounted(() => void refresh())
 useActivateRefresh(() => void refresh())
+
+/** 辅助洞察展示项（无数据时有意义的降级文案） */
+const insightCards = computed(() => {
+  const i = insights.value
+  return [
+    { label: '日均加班', value: i.recordedDays ? `${fmtHours(i.avgDaily)}h` : '—', sub: i.recordedDays ? `按 ${i.recordedDays} 天有日报计` : '该范围暂无日报' },
+    { label: '有加班天数', value: `${i.overtimeDays} 天`, sub: i.recordedDays ? `占比 ${Math.round((i.overtimeDays / i.recordedDays) * 100)}%` : '暂无数据' },
+    { label: '单月最高', value: i.maxMonth > 0 ? `${fmtHours(i.maxMonth)}h` : '—', sub: i.maxMonthYm ? i.maxMonthYm : '暂无加班' },
+    { label: '连续记录', value: `${i.streak} 天`, sub: i.streak > 0 ? '截至今天（昨天没写不算断）' : '今天或昨天写一篇开始' }
+  ]
+})
 </script>
 
 <template>
@@ -151,7 +167,7 @@ useActivateRefresh(() => void refresh())
     <!-- 核心痛点区：加班费（占据视觉重心） -->
     <section class="pay-hero">
       <div class="pay-main">
-        <div class="pay-kicker">该拿的加班费</div>
+        <div class="pay-kicker">该拿的加班费（估算）</div>
         <div v-if="hourlyRate > 0" class="pay-amount">¥ {{ fmtMoney(totalPay) }}</div>
         <div v-else class="pay-empty">
           <div class="pay-amount muted">¥ --</div>
@@ -160,6 +176,7 @@ useActivateRefresh(() => void refresh())
         <div class="pay-sub">
           加班 {{ fmtHours(summary.total) }} 小时 · 日报 {{ summary.count }} 篇 · 出勤 {{ fmtHours(summary.workTotal) }} 小时
         </div>
+        <div class="pay-note">口算估算仅供个人参考，不构成法律意见；实际以劳动合同、公司制度与当地规定为准。</div>
       </div>
 
       <!-- 月薪输入：唯一需要用户填的东西 -->
@@ -184,6 +201,15 @@ useActivateRefresh(() => void refresh())
       </div>
     </section>
 
+    <!-- 辅助洞察：日均 / 有加班天数 / 单月最高 / 连续记录 -->
+    <div class="insights-row">
+      <div v-for="c in insightCards" :key="c.label" class="insight-card">
+        <div class="insight-val">{{ c.value }}</div>
+        <div class="insight-label">{{ c.label }}</div>
+        <div class="insight-sub">{{ c.sub }}</div>
+      </div>
+    </div>
+
     <!-- 加班费构成：每一项怎么算的 -->
     <section class="card breakdown">
       <div class="breakdown-head">
@@ -199,7 +225,7 @@ useActivateRefresh(() => void refresh())
           <span class="bd-pay">{{ hourlyRate > 0 ? `¥ ${fmtMoney(row.pay)}` : '—' }}</span>
         </div>
       </div>
-      <div class="breakdown-foot">公式：加班时长 × 倍率 × 时薪，倍率对齐《劳动合同法》第四十四条</div>
+      <div class="breakdown-foot">公式：加班时长 × 倍率 × 时薪，倍率默认对齐《劳动合同法》第四十四条；结果为估算，仅供参考。</div>
     </section>
 
     <!-- 按月分布 -->
@@ -216,9 +242,10 @@ useActivateRefresh(() => void refresh())
         <div v-for="m in months" :key="m.ym" class="chart-col">
           <div class="chart-val">{{ fmtHours(m.workday + m.weekend + m.holiday) }}h</div>
           <div class="chart-bar" :title="`${m.ym}：工作日 ${fmtHours(m.workday)}h / 休息日 ${fmtHours(m.weekend)}h / 节假日 ${fmtHours(m.holiday)}h`">
-            <div class="bar-seg holiday" :style="{ height: segHeight(m.holiday) }" />
-            <div class="bar-seg weekend" :style="{ height: segHeight(m.weekend) }" />
+            <!-- 自下而上：工作日 → 休息日 → 节假日，与图例阅读顺序一致 -->
             <div class="bar-seg workday" :style="{ height: segHeight(m.workday) }" />
+            <div class="bar-seg weekend" :style="{ height: segHeight(m.weekend) }" />
+            <div class="bar-seg holiday" :style="{ height: segHeight(m.holiday) }" />
           </div>
           <div class="chart-label">{{ m.ym.slice(2).replace('-', '/') }}</div>
         </div>
@@ -266,7 +293,7 @@ useActivateRefresh(() => void refresh())
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr);
   gap: 28px;
-  padding: 26px 30px;
+  padding: 22px 30px;
   border-radius: 20px;
   margin-bottom: 16px;
   color: #fff;
@@ -292,22 +319,23 @@ useActivateRefresh(() => void refresh())
   opacity: .85;
 }
 .pay-amount {
-  font-size: 54px;
+  font-size: 48px;
   font-weight: 800;
   letter-spacing: -.045em;
   line-height: 1.15;
-  margin: 6px 0 8px;
+  margin: 4px 0 8px;
   font-variant-numeric: tabular-nums;
 }
 .pay-amount.muted { color: var(--sidebar-text); opacity: .55 }
 .pay-tip { font-size: 14px; color: var(--sidebar-text); margin-bottom: 8px }
 .pay-sub { font-size: 12.5px; color: var(--sidebar-text); opacity: .85 }
+.pay-note { font-size: 11px; color: var(--sidebar-text); opacity: .68; margin-top: 8px; line-height: 1.5 }
 .pay-salary {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 8px;
-  padding: 16px 18px;
+  padding: 14px 18px;
   border-radius: 14px;
   background: rgba(255, 255, 255, .08);
   border: 1px solid rgba(255, 255, 255, .14);
@@ -317,6 +345,30 @@ useActivateRefresh(() => void refresh())
 .salary-label { font-size: 12px; color: var(--sidebar-text); font-weight: 600 }
 .salary-hint { font-size: 11.5px; color: var(--sidebar-text); opacity: .85; line-height: 1.6 }
 .salary-hint b { color: #fff; opacity: 1; font-weight: 700 }
+
+/* ---- 辅助洞察卡片 ---- */
+.insights-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.insight-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 13px 16px;
+  box-shadow: var(--shadow-card);
+}
+.insight-val {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -.03em;
+  line-height: 1.2;
+  color: var(--text);
+}
+.insight-label { font-size: 12px; color: var(--text-secondary); font-weight: 600; margin-top: 3px }
+.insight-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px }
 
 /* ---- 构成明细 ---- */
 .breakdown-head, .chart-head {
@@ -376,7 +428,8 @@ useActivateRefresh(() => void refresh())
 
 @media (max-width: 1100px) {
   .pay-hero { grid-template-columns: 1fr }
-  .pay-amount { font-size: 42px }
+  .pay-amount { font-size: 40px }
+  .insights-row { grid-template-columns: repeat(2, 1fr) }
   .breakdown-row { grid-template-columns: 14px minmax(0, 1fr) 70px 64px 100px }
 }
 </style>
