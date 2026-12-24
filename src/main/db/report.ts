@@ -4,7 +4,10 @@
  */
 import type { DatabaseType } from './types'
 import type {
+  DailyBatchImportItem,
+  DailyBatchImportResult,
   DayType,
+  ExistingDailyInfo,
   MonthlyOvertime,
   OvertimeInsights,
   OvertimeSummary,
@@ -360,4 +363,60 @@ export function searchReports(db: DatabaseType, keyword: string, limit = 20): Re
               ORDER BY updated_at DESC, id DESC LIMIT @limit`)
     .all({ kw: pattern, limit: Math.min(50, Math.max(1, limit)) }) as Record<string, unknown>[]
   return rows.map(rowToReport)
+}
+
+/**
+ * 查询给定日期中已存在日报的日期与当前篇目（批量补录预览里提示冲突）。
+ * 老库可能存在同日重复，只返回最新更新的一篇作为“当前篇目”。
+ */
+export function findExistingDailies(db: DatabaseType, dates: string[]): Record<string, ExistingDailyInfo> {
+  const out: Record<string, ExistingDailyInfo> = {}
+  const stmt = db.prepare(
+    `SELECT id, title FROM report WHERE type='daily' AND period_start = ? ORDER BY updated_at DESC, id DESC LIMIT 1`
+  )
+  for (const date of new Set(dates)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
+    const row = stmt.get(date) as { id: number; title: string } | undefined
+    if (row) out[date] = { id: row.id, title: row.title }
+  }
+  return out
+}
+
+/**
+ * 批量写入日报（单事务，全成功或全回滚）：
+ * - 目标日期不存在日报 → 新建；
+ * - 已存在且 conflictMode='overwrite' → 覆盖更新该篇（保留 id / createdAt，aiAssisted=true）；
+ * - 已存在且 conflictMode='skip' → 保留原篇，计入 skipped。
+ * 入参已由 daily-batch-import 校验（日期唯一、字段合法）。
+ */
+export function importDailyBatchReports(db: DatabaseType, items: DailyBatchImportItem[]): DailyBatchImportResult {
+  const find = db.prepare(
+    `SELECT id FROM report WHERE type='daily' AND period_start = ? ORDER BY updated_at DESC, id DESC LIMIT 1`
+  )
+  const run = db.transaction((list: DailyBatchImportItem[]): DailyBatchImportResult => {
+    const result: DailyBatchImportResult = { created: 0, updated: 0, skipped: 0 }
+    for (const item of list) {
+      const existing = find.get(item.date) as { id: number } | undefined
+      if (existing && item.conflictMode !== 'overwrite') {
+        result.skipped++
+        continue
+      }
+      saveReport(db, {
+        ...(existing ? { id: existing.id } : {}),
+        type: 'daily',
+        title: item.title,
+        content: item.content,
+        periodStart: item.date,
+        periodEnd: item.date,
+        dayType: item.dayType,
+        workHours: item.workHours,
+        overtimeHours: item.overtimeHours,
+        aiAssisted: true
+      })
+      if (existing) result.updated++
+      else result.created++
+    }
+    return result
+  })
+  return run(items)
 }

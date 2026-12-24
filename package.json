@@ -1,6 +1,6 @@
 {
   "name": "moolog",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "description": "MooLog 牛马日志 —— 打工人自己的工作日志：日报/周报/月度/季度总结，AI 辅助生成，导出 Word",
   "main": "./out/main/index.js",
   "repository": {
@@ -19,7 +19,8 @@
     "build": "electron-vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.web.json",
-    "dist": "electron-vite build && electron-builder --win"
+    "clean:release": "node -e \"require('node:fs').rmSync('release', { recursive: true, force: true })\"",
+    "dist": "npm run clean:release && electron-vite build && electron-builder --win"
   },
   "//dependencies": "dependencies 只保留主进程运行时真正 require 的包（better-sqlite3 / docx / marked）；渲染层依赖（vue / element-plus 等）已由 Vite 打进 out/renderer，放这里会被 electron-builder 重复塞进 asar",
   "dependencies": {

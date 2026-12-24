@@ -121,6 +121,60 @@ export interface AiStreamEvent {
   notice?: string
 }
 
+/**
+ * AI 批量补录日报：从用户粘贴的多天自由文本中识别出的单日草稿（尚未落库，可核对/编辑）。
+ * 日期类型与加班时长由本地日历和工时口径推导，不交给模型猜测。
+ */
+export interface DailyBatchDraft {
+  /** 日报日期 YYYY-MM-DD（一天一篇） */
+  date: string
+  /** 概括当天主要工作的短标题 */
+  title: string
+  /** 正文（Markdown），保留原文工作事项 */
+  content: string
+  /** 当日工作总时长（小时） */
+  workHours: number
+  /** 原文未注明工时，workHours 是本地按日期类型补的默认值 */
+  workHoursInferred: boolean
+  /** 日期类型（按用户当前节假日日历自动识别） */
+  dayType: DayType
+  /** 加班时长（按日期类型与工时自动推算） */
+  overtimeHours: number
+}
+
+/** AI 批量识别结果：待确认的日报草稿 + 需要用户留意的歧义/合并提示 */
+export interface DailyBatchParseResult {
+  drafts: DailyBatchDraft[]
+  warnings: string[]
+}
+
+/** 批量录入时，目标日期已有日报的处理方式：skip=保留原篇跳过；overwrite=覆盖更新（保留原 id） */
+export type DailyBatchConflictMode = 'skip' | 'overwrite'
+
+/** 批量录入的最终单篇（用户核对/编辑后提交；整批在单事务内写入） */
+export interface DailyBatchImportItem {
+  date: string
+  title: string
+  content: string
+  workHours: number
+  overtimeHours: number
+  dayType: DayType
+  conflictMode: DailyBatchConflictMode
+}
+
+/** 批量录入结果（created=新增篇数，updated=覆盖篇数，skipped=因已有记录而保留原篇的篇数） */
+export interface DailyBatchImportResult {
+  created: number
+  updated: number
+  skipped: number
+}
+
+/** 某日期已有日报的摘要（批量补录预览里的冲突提示用） */
+export interface ExistingDailyInfo {
+  id: number
+  title: string
+}
+
 /** AI 接口协议：openai=OpenAI 兼容（行业事实标准）/ anthropic=Claude 官方 / gemini=Google 官方 */
 export type AiProtocol = 'openai' | 'anthropic' | 'gemini'
 

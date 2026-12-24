@@ -7,7 +7,7 @@ directories:
 # 跳过 rebuild 也避免打包机必须装 Visual Studio Build Tools
 npmRebuild: false
 # Electron fuses：关闭「把安装包当 Node 运行」的入口（runAsNode / NODE_OPTIONS / 调试器参数），
-# 且只允许从 asar 加载应用并校验其完整性——防止本机其它程序借 MooLog.exe 执行任意脚本
+# 且只允许从 asar 加载应用——防止本机其它程序借 MooLog.exe 执行任意脚本
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
@@ -34,3 +34,6 @@ win:
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  # 自定义安装逻辑：装前强杀旧进程（防托盘驻留导致「无法关闭」弹框）、
+  # 补写卸载注册表与快捷方式（本机实测内部逻辑偶发不生效），见 build/installer.nsh
+  include: build/installer.nsh

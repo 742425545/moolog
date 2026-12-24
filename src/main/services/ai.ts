@@ -8,9 +8,19 @@ import { net } from 'electron'
 import { listDailyMaterial } from '../db/report'
 import type { DatabaseType } from '../db/types'
 import { REPORT_TYPE_LABEL } from '@shared/labels'
+import type { HolidayCalendar } from '@shared/holiday'
 import { capMaterial } from './ai-material'
+import { DailyBatchParseError, buildDailyBatchPrompt, completeDailyBatchDrafts, parseDailyBatchOutput } from './daily-batch'
 import { consumeSse } from './sse'
-import type { AiGenerateRequest, AiMaterialPreview, AiProtocol, AiSettings, PromptSettings } from '@shared/types'
+import type {
+  AiGenerateRequest,
+  AiMaterialPreview,
+  AiProtocol,
+  AiSettings,
+  DailyBatchParseResult,
+  IpcResult,
+  PromptSettings
+} from '@shared/types'
 
 /** 流式回调：kind=chunk 携带增量文本；done/error 结束（done 可携带 notice 提示） */
 export type StreamCallback = (event: {
@@ -147,6 +157,77 @@ function isProtocolSuccess(protocol: AiProtocol, body: Record<string, unknown>):
 /** 进行中的生成请求登记，用于取消 */
 const activeControllers = new Map<string, AbortController>()
 
+/** 一次流式对话的结果：truncated 供上层提示截断；error/canceled 表示未成功 */
+interface StreamOutcome {
+  truncated: boolean
+  error?: string
+  canceled?: boolean
+}
+
+/**
+ * 通用流式对话（三协议共用）：校验配置 → 建连/空闲看门狗 → 消费 SSE → 增量回调。
+ * modeLabel 只影响提示文案（生成 / 识别）。
+ */
+async function streamChat(
+  ai: AiSettings,
+  system: string,
+  user: string,
+  requestId: string,
+  onDelta: (delta: string) => void,
+  modeLabel: string
+): Promise<StreamOutcome> {
+  if (!cleanText(ai.baseUrl) || !cleanText(ai.apiKey) || !cleanText(ai.model)) {
+    return { truncated: false, error: 'AI 未配置：请在「设置 → AI 助手」填写 Base URL / API Key / 模型名' }
+  }
+  const secret = cleanText(ai.apiKey)
+  const controller = new AbortController()
+  activeControllers.set(requestId, controller)
+  // 看门狗：超时中止时记下原因——abort 之后异常一律以 AbortError 面目抛出，需借此区分「超时」与「用户取消」
+  let timeoutMessage = ''
+  let watchdog: ReturnType<typeof setTimeout> | undefined
+  const armWatchdog = (ms: number, message: string): void => {
+    if (watchdog) clearTimeout(watchdog)
+    watchdog = setTimeout(() => {
+      timeoutMessage = message
+      controller.abort()
+    }, ms)
+  }
+  /** 流式阶段的空闲看门狗：进入流时上膛，之后每收到一行数据（含心跳注释）重新计时 */
+  const armIdleWatchdog = (): void =>
+    armWatchdog(STREAM_IDLE_TIMEOUT_MS, `${modeLabel}中断：连续 ${STREAM_IDLE_TIMEOUT_MS / 1000} 秒没有收到任何数据，已自动停止，可重试`)
+  try {
+    const { url, headers, body } = buildChatRequest(ai, system, user, true)
+    armWatchdog(CONNECT_TIMEOUT_MS, '连接超时（30 秒）：服务地址不通或需要代理')
+    const resp = await net.fetch(url, { method: 'POST', headers, body, signal: controller.signal })
+    if (!resp.ok || !resp.body) {
+      const detail = redact(await resp.text().catch(() => ''), secret)
+      return { truncated: false, error: `模型服务返回 ${resp.status}：${detail.slice(0, 200) || '无详细信息'}` }
+    }
+    // 部分网关对错误也回 HTTP 200 + JSON 错误体（而非 SSE 流），此时提前报错，避免静默生成空内容
+    const contentType = resp.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/event-stream')) {
+      const detail = redact(await resp.text().catch(() => ''), secret)
+      const serverError = extractServerError(detail)
+      return {
+        truncated: false,
+        error: serverError
+          ? `${modeLabel}失败：${serverError.slice(0, 200)}`
+          : `服务未返回流式响应（${contentType || '未知类型'}）：${detail.slice(0, 200)}`
+      }
+    }
+    armIdleWatchdog()
+    const { truncated } = await consumeSse(resp.body, ai.protocol, onDelta, armIdleWatchdog)
+    return { truncated }
+  } catch (err) {
+    if (timeoutMessage) return { truncated: false, error: timeoutMessage }
+    if (controller.signal.aborted) return { truncated: false, error: `已取消${modeLabel}`, canceled: true }
+    return { truncated: false, error: `请求失败：${(err as Error).message}` }
+  } finally {
+    if (watchdog) clearTimeout(watchdog)
+    activeControllers.delete(requestId)
+  }
+}
+
 /**
  * 流式生成：素材为空直接回调 error；成功结束后回调 done。
  * 返回 requestId 供渲染进程关联流式事件与取消。
@@ -164,58 +245,52 @@ export async function generateReport(
     onEvent({ kind: 'error', message: '该时间段内没有日报素材，请先补写日报或调整时间段' })
     return
   }
-  if (!cleanText(ai.baseUrl) || !cleanText(ai.apiKey) || !cleanText(ai.model)) {
-    onEvent({ kind: 'error', message: 'AI 未配置：请在「设置 → AI 助手」填写 Base URL / API Key / 模型名' })
+  const outcome = await streamChat(
+    ai,
+    buildSystemPrompt(req, promptSettings),
+    text,
+    requestId,
+    (delta) => onEvent({ kind: 'chunk', text: delta }),
+    '生成'
+  )
+  if (outcome.error) {
+    onEvent({ kind: 'error', message: outcome.error })
     return
   }
-  const secret = cleanText(ai.apiKey)
+  onEvent({
+    kind: 'done',
+    notice: outcome.truncated ? '输出已达模型长度上限被截断；如需完整内容，可分时间段生成或在补充要求里压缩篇幅' : undefined
+  })
+}
 
-  const controller = new AbortController()
-  activeControllers.set(requestId, controller)
-  // 看门狗：超时中止时记下原因——abort 之后异常一律以 AbortError 面目抛出，需借此区分「超时」与「用户取消」
-  let timeoutMessage = ''
-  let watchdog: ReturnType<typeof setTimeout> | undefined
-  const armWatchdog = (ms: number, message: string): void => {
-    if (watchdog) clearTimeout(watchdog)
-    watchdog = setTimeout(() => {
-      timeoutMessage = message
-      controller.abort()
-    }, ms)
+/**
+ * AI 批量补录日报：把任意格式的多天原文流式识别为 JSON，严格校验清洗，
+ * 再按用户当前日历本地推导日期类型/加班时长。识别失败/取消返回可读 IpcResult。
+ */
+export async function parseDailyBatchReports(
+  text: string,
+  ai: AiSettings,
+  calendar: HolidayCalendar,
+  requestId: string,
+  today: string
+): Promise<IpcResult<DailyBatchParseResult>> {
+  const { system, user } = buildDailyBatchPrompt(text, today)
+  const chunks: string[] = []
+  const outcome = await streamChat(ai, system, user, requestId, (delta) => chunks.push(delta), '识别')
+  if (outcome.error) return { ok: false, error: outcome.error, canceled: outcome.canceled === true }
+  if (outcome.truncated) {
+    return {
+      ok: false,
+      error: '模型输出达到长度上限被截断：请把原文分成两批（减少一次粘贴的天数）后再识别',
+      canceled: false
+    }
   }
-  /** 流式阶段的空闲看门狗：进入流时上膛，之后每收到一行数据（含心跳注释）重新计时 */
-  const armIdleWatchdog = (): void =>
-    armWatchdog(STREAM_IDLE_TIMEOUT_MS, `生成中断：连续 ${STREAM_IDLE_TIMEOUT_MS / 1000} 秒没有收到任何数据，已自动停止，可重试`)
   try {
-    const { url, headers, body } = buildChatRequest(ai, buildSystemPrompt(req, promptSettings), text, true)
-    armWatchdog(CONNECT_TIMEOUT_MS, '连接超时（30 秒）：服务地址不通或需要代理')
-    const resp = await net.fetch(url, { method: 'POST', headers, body, signal: controller.signal })
-    if (!resp.ok || !resp.body) {
-      const detail = redact(await resp.text().catch(() => ''), secret)
-      onEvent({ kind: 'error', message: `模型服务返回 ${resp.status}：${detail.slice(0, 200) || '无详细信息'}` })
-      return
-    }
-    // 部分网关对错误也回 HTTP 200 + JSON 错误体（而非 SSE 流），此时提前报错，避免静默生成空内容
-    const contentType = resp.headers.get('content-type') ?? ''
-    if (!contentType.includes('text/event-stream')) {
-      const detail = redact(await resp.text().catch(() => ''), secret)
-      const serverError = extractServerError(detail)
-      onEvent({ kind: 'error', message: serverError ? `生成失败：${serverError.slice(0, 200)}` : `服务未返回流式响应（${contentType || '未知类型'}）：${detail.slice(0, 200)}` })
-      return
-    }
-
-    armIdleWatchdog()
-    const { truncated } = await consumeSse(resp.body, ai.protocol, (delta) => onEvent({ kind: 'chunk', text: delta }), armIdleWatchdog)
-    onEvent({
-      kind: 'done',
-      notice: truncated ? '输出已达模型长度上限被截断；如需完整内容，可分时间段生成或在补充要求里压缩篇幅' : undefined
-    })
+    const parsed = parseDailyBatchOutput(chunks.join(''))
+    return { ok: true, value: completeDailyBatchDrafts(parsed, calendar) }
   } catch (err) {
-    if (timeoutMessage) onEvent({ kind: 'error', message: timeoutMessage })
-    else if (controller.signal.aborted) onEvent({ kind: 'error', message: '已取消生成' })
-    else onEvent({ kind: 'error', message: `请求失败：${(err as Error).message}` })
-  } finally {
-    if (watchdog) clearTimeout(watchdog)
-    activeControllers.delete(requestId)
+    const message = err instanceof DailyBatchParseError ? err.message : `识别结果解析失败：${(err as Error).message}`
+    return { ok: false, error: message, canceled: false }
   }
 }
 

@@ -14,10 +14,16 @@ import { useActivateRefresh } from '../composables/useActivateRefresh'
 import { DEFAULT_SETTINGS } from '@shared/settings'
 import { monthlyToHourly } from '@shared/overtime'
 import { BUILTIN_YEARS, builtinCalendarText } from '@shared/holidays-builtin'
+import {
+  AI_PROTOCOL_PRESETS as PROTOCOL_PRESETS,
+  AI_PROVIDER_PRESETS as PROVIDERS,
+  CUSTOM_PROVIDER,
+  clearPresetEndpoint,
+  providerSelectionId
+} from '@shared/ai-providers'
 import { toPlain } from '../utils/plain'
 import { version } from '../../../../package.json'
 import type {
-  AiProtocol,
   AiSettings,
   AppearanceSettings,
   BackupFileInfo,
@@ -153,39 +159,29 @@ const ai = ref<AiSettings>({ ...DEFAULT_SETTINGS.ai })
 const prompt = ref<PromptSettings>({ ...DEFAULT_SETTINGS.prompt })
 const testing = ref(false)
 
-/** 常用服务商预设（降低首次配置门槛） */
-const PROVIDERS: Array<{ label: string; protocol: AiProtocol; baseUrl: string; model: string }> = [
-  { label: '智谱 GLM（OpenAI 兼容）', protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
-  { label: '智谱 GLM Coding Plan（Claude 协议）', protocol: 'anthropic', baseUrl: 'https://open.bigmodel.cn/api/anthropic', model: 'glm-4.6' },
-  { label: 'DeepSeek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
-  { label: '通义千问', protocol: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-  { label: '月之暗面 Kimi', protocol: 'openai', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
-  { label: 'Claude 官方', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
-  { label: 'Gemini 官方', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.0-flash' }
-]
-const providerPick = ref('')
-function applyProvider(label: string): void {
-  const p = PROVIDERS.find((x) => x.label === label)
+function applyProvider(value: string): void {
+  if (value === CUSTOM_PROVIDER) {
+    clearPresetEndpoint(ai.value)
+    ElMessage.info('已切换为自定义：请按模型服务文档选择接口协议，并填写 Base URL 与模型名')
+    return
+  }
+  const p = PROVIDERS.find((x) => x.value === value)
   if (!p) return
   ai.value.protocol = p.protocol
   ai.value.baseUrl = p.baseUrl
   ai.value.model = p.model
-  ElMessage.success(`已填入 ${p.label} 推荐配置，请补充 API Key 后保存`)
+  ElMessage.success(`已填入「${p.label}」推荐配置，请补充 API Key 后保存`)
 }
 
-/** 各协议的推荐配置：切换协议时预填 */
-const PROTOCOL_PRESETS: Record<AiProtocol, { baseUrl: string; model: string }> = {
-  openai: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
-  anthropic: { baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
-  gemini: { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.0-flash' }
-}
+/** 下拉当前值：协议与服务地址匹配某个常用预设时显示该预设，其余一律显示「自定义」 */
+const providerSelection = computed<string>({
+  get: () => providerSelectionId(ai.value.protocol, ai.value.baseUrl),
+  set: (value: string) => applyProvider(value)
+})
 
-/** 切协议：若当前值是空或其他协议的预填值，则替换为新协议推荐值（用户手填的内容不动） */
-function onProtocolChange(next: AiProtocol): void {
-  const presets = Object.values(PROTOCOL_PRESETS)
-  const isPresetOrEmpty = (v: string) => !v || presets.some((p) => p.baseUrl === v || p.model === v)
-  if (isPresetOrEmpty(ai.value.baseUrl)) ai.value.baseUrl = PROTOCOL_PRESETS[next].baseUrl
-  if (isPresetOrEmpty(ai.value.model)) ai.value.model = PROTOCOL_PRESETS[next].model
+/** 手动切协议：只清掉预设带入的地址 / 模型，避免把旧厂商端点错配到新协议；自定义手填值不动 */
+function onProtocolChange(): void {
+  clearPresetEndpoint(ai.value)
 }
 
 async function testAi(): Promise<void> {
@@ -449,24 +445,25 @@ useActivateRefresh(() => void loadAll())
         <section v-if="activeTab === 'ai'" class="settings-section">
           <h3>AI 助手</h3>
           <p class="sec-desc">
-            三种协议可选：OpenAI 兼容（GLM / DeepSeek / Kimi / Qwen / Ollama…）、Claude、Gemini。
+            支持三种接口协议：OpenAI 兼容（GLM / DeepSeek / Kimi / Qwen / Ollama / 自建网关等）、Anthropic / Claude（官方及兼容入口）、Gemini（Google 官方）。
+            常用服务商可一键预填；列表里没有的服务请选「自定义」，按对应服务文档选择接口协议并填写 Base URL 与模型名。
             密钥经系统加密后存本机，备份文件里不再带明文密钥。
-            模型名填所填服务端点支持的模型——如智谱的 Anthropic 入口（/api/anthropic）填 glm-4.6，Anthropic 官方填 claude-sonnet-4-5。
           </p>
           <div class="privacy-note">
-            🔒 数据边界：不使用 AI 时，你的日报只存在本机；点击「生成」时，仅把所选时间段的日报素材（或你粘贴的素材）发送给你在上面配置的模型服务商。
+            🔒 数据边界：不使用 AI 时，你的日报只存在本机；点击「生成」或「批量识别」时，仅把所选时间段的日报素材或你粘贴的内容发送给你在上面配置的模型服务商。
           </div>
           <el-form label-position="top" style="max-width: 640px">
-            <el-form-item label="常用服务商（一键预填协议 / 地址 / 模型）">
-              <el-select v-model="providerPick" placeholder="选择后自动填入，API Key 仍需自己填" style="width: 100%" @change="applyProvider">
-                <el-option v-for="p in PROVIDERS" :key="p.label" :label="p.label" :value="p.label" />
+            <el-form-item label="服务商（常用一键预填，其他选自定义）">
+              <el-select v-model="providerSelection" placeholder="选择常用服务商，或选择「自定义」手动配置" style="width: 100%">
+                <el-option v-for="p in PROVIDERS" :key="p.value" :label="p.label" :value="p.value" />
+                <el-option label="自定义（手动填写协议 / 地址 / 模型）" :value="CUSTOM_PROVIDER" />
               </el-select>
             </el-form-item>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px">
               <el-form-item label="接口协议">
                 <el-select v-model="ai.protocol" @change="onProtocolChange">
-                  <el-option label="OpenAI 兼容（多数服务）" value="openai" />
-                  <el-option label="Claude（Anthropic 官方）" value="anthropic" />
+                  <el-option label="OpenAI 兼容（多数服务 / 自建网关）" value="openai" />
+                  <el-option label="Anthropic / Claude（官方或兼容入口）" value="anthropic" />
                   <el-option label="Gemini（Google 官方）" value="gemini" />
                 </el-select>
               </el-form-item>
@@ -479,6 +476,10 @@ useActivateRefresh(() => void loadAll())
               <el-form-item label="模型名称">
                 <el-input v-model="ai.model" :placeholder="PROTOCOL_PRESETS[ai.protocol].model" />
               </el-form-item>
+            </div>
+            <div style="margin: -4px 0 16px; font-size: 11.5px; color: var(--text-muted); line-height: 1.7">
+              选「自定义」后，先按服务文档确认接口协议，再填写 Base URL 与模型名（Base URL 通常需带版本路径，如以
+              <code>/v1</code>、<code>/v4</code> 结尾）。OpenAI 兼容的第三方服务、本地 Ollama / vLLM 等选「OpenAI 兼容」即可。
             </div>
             <el-form-item label="连接测试">
               <el-button :loading="testing" @click="testAi">测试连接</el-button>

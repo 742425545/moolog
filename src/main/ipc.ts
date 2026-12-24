@@ -11,6 +11,7 @@ import type { DatabaseType } from './db/types'
 import {
   dedupeDailyReports,
   duplicateDailyGroups,
+  findExistingDailies,
   findOverlappingReports,
   recomputeDayTypes,
   searchReports,
@@ -25,7 +26,9 @@ import {
 } from './db/report'
 import { getSetting, setSetting } from './db/settings'
 import { readAiSettings, writeAiSettings } from './services/ai-secret'
-import { cancelGenerate, generateReport, previewMaterial, testConnection } from './services/ai'
+import { cancelGenerate, generateReport, parseDailyBatchReports, previewMaterial, testConnection } from './services/ai'
+import { importDailyBatchChecked } from './services/daily-batch-import'
+import { validateReport } from './services/report-validation'
 import { buildReportDocx } from './services/export-word'
 import {
   backupDatabase,
@@ -39,38 +42,24 @@ import {
   restoreFromBackup
 } from './services/data'
 import { readCompat, writeCompat } from './services/compat'
+import { relaunchArgs } from './services/relaunch'
 import { applySystemSettings, refreshTrayMenu } from './services/tray'
-import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
-import { parseDateSet } from '@shared/holiday'
+import { DAILY_BATCH_MAX_INPUT } from '@shared/daily-batch'
+import { REPORT_TYPE_LABEL } from '@shared/labels'
+import { effectiveCalendar, parseDateSet } from '@shared/holiday'
 import { DEFAULT_SETTINGS, type SettingsKey, type SettingsMap } from '@shared/settings'
 import type {
   AiGenerateRequest,
   AiSettings,
   BackupStatus,
   CompatSettings,
+  DailyBatchParseResult,
   IpcResult,
   Report,
   ReportListQuery,
   ReportOverlapQuery,
   ReportSaveRequest
 } from '@shared/types'
-/**
- * 报表保存入参校验（数据完整性不以渲染层控件为准）：
- * 返回错误文案，null 表示通过。
- */
-function validateReport(req: ReportSaveRequest): string | null {
-  if (!req.title?.trim()) return '标题不能为空'
-  if (!REPORT_TYPE_LABEL[req.type]) return `未知的报表类型：${req.type}`
-  if (!DAY_TYPE_LABEL[req.dayType]) return `未知的日期类型：${req.dayType}`
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(req.periodStart)) return '开始日期格式应为 YYYY-MM-DD'
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(req.periodEnd)) return '结束日期格式应为 YYYY-MM-DD'
-  if (req.periodEnd < req.periodStart) return '结束日期不能早于开始日期'
-  if (!(req.workHours >= 0 && req.workHours <= 24)) return '当日工作时长需在 0~24 小时之间'
-  if (!(req.overtimeHours >= 0 && req.overtimeHours <= 24)) return '加班时长需在 0~24 小时之间'
-  // 仅在工时已记录（>0）时校验上限，兼容 v0.1 老数据（当时工时列为 0 未记录，仅有加班时长）
-  if (req.type === 'daily' && req.workHours > 0 && req.overtimeHours > req.workHours) return '加班时长不能超过当日工作时长'
-  return null
-}
 
 /** 报表 id 合法性（IPC 边界不信渲染层） */
 function requireId(id: unknown): number {
@@ -182,6 +171,15 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('report:overlap', (_e, q: ReportOverlapQuery) => findOverlappingReports(db, q))
   ipcMain.handle('report:search', (_e, keyword: string) => searchReports(db, typeof keyword === 'string' ? keyword : '', 20))
   ipcMain.handle('report:importMarkdown', (event) => importDailyMarkdown(db, BrowserWindow.fromWebContents(event.sender)))
+  ipcMain.handle('report:existingDailies', (_e, dates: unknown) => {
+    if (!Array.isArray(dates)) return {}
+    const valid = dates
+      .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .slice(0, 400)
+    return findExistingDailies(db, valid)
+  })
+  // AI 批量补录：整批校验 + 单事务写入（已有日期按每篇的 conflictMode 跳过或覆盖）
+  ipcMain.handle('report:importBatch', (_e, items: unknown) => importDailyBatchChecked(db, items))
   ipcMain.handle('report:duplicateDailies', () => duplicateDailyGroups(db))
   ipcMain.handle('report:dedupeDaily', (_e, date: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式不合法')
@@ -230,11 +228,29 @@ export function registerIpc(db: DatabaseType): void {
   })
   ipcMain.handle('app:checkUpdate', () => checkLatestRelease())
   ipcMain.handle('app:relaunch', () => {
-    app.relaunch()
+    app.relaunch({ args: relaunchArgs() })
     app.exit(0)
   })
 
   /* ---- AI 流式生成 ---- */
+  // AI 批量补录识别：流式读取模型输出→严格校验→本地补日历/加班口径；可用 ai:cancel 中止
+  ipcMain.handle('ai:parseDailyBatch', async (_e, requestId: unknown, text: unknown): Promise<IpcResult<DailyBatchParseResult>> => {
+    if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,80}$/.test(requestId)) {
+      return { ok: false, error: '识别请求标识不合法', canceled: false }
+    }
+    if (typeof text !== 'string' || !text.trim()) {
+      return { ok: false, error: '请先粘贴要识别的日报内容', canceled: false }
+    }
+    if (text.length > DAILY_BATCH_MAX_INPUT) {
+      return { ok: false, error: `一次最多粘贴 ${DAILY_BATCH_MAX_INPUT} 字（当前 ${text.length} 字），请分成多批识别`, canceled: false }
+    }
+    const now = new Date()
+    const p = (n: number): string => String(n).padStart(2, '0')
+    const today = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`
+    const ai = readAiSettings(db)
+    const calendar = effectiveCalendar(getSetting(db, 'holidayCalendar'))
+    return parseDailyBatchReports(text, ai, calendar, requestId, today)
+  })
   ipcMain.handle('ai:generate', (event, req: AiGenerateRequest) => {
     // 入参校验：非法请求直接让 invoke 报错（渲染层会提示），不进入流式流程
     const dateOk = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)

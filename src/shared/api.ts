@@ -12,6 +12,10 @@ import type {
   BackupFileInfo,
   BackupStatus,
   CompatSettings,
+  DailyBatchImportItem,
+  DailyBatchImportResult,
+  DailyBatchParseResult,
+  ExistingDailyInfo,
   IpcResult,
   MonthlyOvertime,
   NavigateEvent,
@@ -39,6 +43,10 @@ export interface MoologApi {
     overlap(q: ReportOverlapQuery): Promise<Report[]>
     /** 导入 Markdown 文件批量生成日报（追加 / 覆盖同名日期由用户确认） */
     importMarkdown(): Promise<IpcResult<{ imported: number; skipped: number }>>
+    /** AI 批量补录：查询给定日期中已有日报的篇目（冲突提示用） */
+    existingDailies(dates: string[]): Promise<Record<string, ExistingDailyInfo>>
+    /** AI 批量补录：整批校验 + 单事务写入（已存在日期按每篇 conflictMode 跳过或覆盖） */
+    importBatch(items: DailyBatchImportItem[]): Promise<IpcResult<DailyBatchImportResult>>
     /** 老库遗留的同日重复日报分组（修复入口用） */
     duplicateDailies(): Promise<Array<{ date: string; count: number }>>
     /** 清理某天多余的重复日报（保留最新更新的一篇），返回删除篇数 */
@@ -101,6 +109,8 @@ export interface MoologApi {
     onStream(listener: (event: AiStreamEvent) => void): () => void
     /** 素材预算预览（真实会发给模型的篇数 / 截断情况） */
     previewMaterial(fromDate: string, toDate: string): Promise<AiMaterialPreview>
+    /** AI 批量补录：识别任意格式的多天原文为日报草稿（不落库；可用 cancel(requestId) 中止） */
+    parseDailyBatch(requestId: string, text: string): Promise<IpcResult<DailyBatchParseResult>>
   }
   /** 导出 Word：弹系统保存框后生成 .docx */
   exportWord(reportId: number): Promise<IpcResult<string>>

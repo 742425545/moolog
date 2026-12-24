@@ -26,7 +26,7 @@ export interface ReportTypeMeta {
 }
 
 export const REPORT_TYPES: Record<ReportType, ReportTypeMeta> = {
-  daily: { label: '日报', desc: '记录每天的工作内容、日期类型与加班时长；粘贴素材即可 AI 帮写', ai: true, kicker: 'WORK ARCHIVE · 工作留痕' },
+  daily: { label: '日报', desc: '记录每天的工作内容、日期类型与加班时长；AI 帮写单日，也能一次粘贴多天批量补录', ai: true, kicker: 'WORK ARCHIVE · 工作留痕' },
   weekly: { label: '周报', desc: '汇总一周日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
   monthly: { label: '月报', desc: '汇总当月日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },
   quarterly: { label: '季报', desc: '汇总季度日报，可一键 AI 生成初稿', ai: true, kicker: 'REVIEW & GROW · 复盘成长' },

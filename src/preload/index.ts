@@ -12,6 +12,10 @@ import type {
   BackupFileInfo,
   BackupStatus,
   CompatSettings,
+  DailyBatchImportItem,
+  DailyBatchImportResult,
+  DailyBatchParseResult,
+  ExistingDailyInfo,
   IpcResult,
   MonthlyOvertime,
   NavigateEvent,
@@ -42,6 +46,12 @@ const api = {
     /** 导入 Markdown 文件批量生成日报 */
     importMarkdown: () =>
       ipcRenderer.invoke('report:importMarkdown') as Promise<IpcResult<{ imported: number; skipped: number }>>,
+    /** AI 批量补录：查询已有日报的日期（冲突提示） */
+    existingDailies: (dates: string[]) =>
+      ipcRenderer.invoke('report:existingDailies', dates) as Promise<Record<string, ExistingDailyInfo>>,
+    /** AI 批量补录：整批校验 + 单事务写入 */
+    importBatch: (items: DailyBatchImportItem[]) =>
+      ipcRenderer.invoke('report:importBatch', items) as Promise<IpcResult<DailyBatchImportResult>>,
     /** 老库遗留的同日重复日报分组 */
     duplicateDailies: () => ipcRenderer.invoke('report:duplicateDailies') as Promise<Array<{ date: string; count: number }>>,
     /** 清理某天多余的重复日报 */
@@ -112,7 +122,10 @@ const api = {
     },
     /** 素材预算预览 */
     previewMaterial: (fromDate: string, toDate: string) =>
-      ipcRenderer.invoke('ai:previewMaterial', fromDate, toDate) as Promise<{ total: number; kept: number; omitted: number; truncated: boolean }>
+      ipcRenderer.invoke('ai:previewMaterial', fromDate, toDate) as Promise<{ total: number; kept: number; omitted: number; truncated: boolean }>,
+    /** AI 批量补录：识别多天原文为日报草稿（不落库） */
+    parseDailyBatch: (requestId: string, text: string) =>
+      ipcRenderer.invoke('ai:parseDailyBatch', requestId, text) as Promise<IpcResult<DailyBatchParseResult>>
   },
   /** 导出 Word：弹系统保存框后生成 .docx */
   exportWord: (reportId: number) => ipcRenderer.invoke('export:word', reportId) as Promise<IpcResult<string>>,

@@ -117,9 +117,10 @@ export function markQuitting(): void {
 /** 应用系统设置：开机自启 + 全局速记快捷键（启动与设置变更时调用） */
 export function applySystemSettings(db: DatabaseType): void {
   const s = getSetting(db, 'system')
-  // 开机自启：仅安装版生效（开发模式下 Electron 可执行文件不是应用本体）
+  // 开机自启：仅安装版生效（开发模式下 Electron 可执行文件不是应用本体）；
+  // args 带 --no-sandbox：沙箱在本机安全环境下启动即崩，见 preboot.ts 说明
   if (app.isPackaged) {
-    app.setLoginItemSettings({ openAtLogin: s.autoStart })
+    app.setLoginItemSettings({ openAtLogin: s.autoStart, args: ['--no-sandbox'] })
   }
   // 全局快捷键：Ctrl+Shift+M 打开速记
   globalShortcut.unregister('CommandOrControl+Shift+M')

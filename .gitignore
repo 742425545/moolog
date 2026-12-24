@@ -1,11 +1,10 @@
 # ---------- 依赖 ----------
 node_modules/
 
-# ---------- 构建产物（out = electron-vite 输出，release = electron-builder 安装包） ----------
+# ---------- 构建产物（out = electron-vite 输出，release = electron-builder 安装包；dist 前会自动清空） ----------
 out/
 dist/
 release/
-release2/
 coverage/
 
 # ---------- 日志与临时文件 ----------

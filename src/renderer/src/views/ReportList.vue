@@ -7,12 +7,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Search, Refresh, MagicStick, Download, Document, EditPen, Delete } from '@element-plus/icons-vue'
+import { Plus, Search, Refresh, MagicStick, Download, Document, EditPen, Delete, Upload } from '@element-plus/icons-vue'
 import { DAY_TYPE_LABEL, REPORT_TYPES, WEEK_CN, dailyDatePresets, fmtDate, fmtHours, parseDate } from '../config/reports'
 import { summarize } from '@shared/text'
 import { LEGAL_MONTHLY_OVERTIME } from '@shared/overtime'
 import { DEFAULT_SETTINGS } from '@shared/settings'
 import AiGenerateDialog from '../components/AiGenerateDialog.vue'
+import AiBatchImportDialog from '../components/AiBatchImportDialog.vue'
 import TimelineList from '../components/TimelineList.vue'
 import SplitList from '../components/SplitList.vue'
 import CalendarView from '../components/CalendarView.vue'
@@ -184,10 +185,17 @@ async function onDelete(r: Report): Promise<void> {
 
 /* ---- AI 弹窗 ---- */
 const aiVisible = ref(false)
+/** AI 批量补录对话框（粘贴多天记录 → 识别预览 → 一键录入） */
+const batchVisible = ref(false)
 function onAdopted(): void {
   aiVisible.value = false
   void load()
   void loadCalendar()
+}
+function onBatchImported(): void {
+  void load()
+  void loadStats()
+  if (calendarActive.value) void loadCalendar()
 }
 
 /* ---- 生命周期与路由变化 ---- */
@@ -230,7 +238,8 @@ const emptyDesc = computed(() => {
         <h2>{{ meta.label }}</h2>
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
-      <div style="display: flex; gap: 9px">
+      <div style="display: flex; gap: 9px; flex-wrap: wrap">
+        <el-button v-if="isDaily" :icon="Upload" plain @click="batchVisible = true">AI 批量补录</el-button>
         <el-button :icon="MagicStick" type="primary" plain @click="aiVisible = true">{{ isDaily ? 'AI 帮写日报' : `AI 生成${meta.label}` }}</el-button>
         <el-button :icon="Plus" type="primary" @click="openCreate">新建{{ meta.label }}</el-button>
       </div>
@@ -416,5 +425,7 @@ const emptyDesc = computed(() => {
 
     <!-- AI 生成对话框（日报=手动素材帮写；总结类=汇总库内日报） -->
     <AiGenerateDialog v-model="aiVisible" :type="type" @adopted="onAdopted" />
+    <!-- AI 批量补录（仅日报）：粘贴多天原文 → 逐天预览/编辑 → 整批事务录入 -->
+    <AiBatchImportDialog v-if="isDaily" v-model="batchVisible" @imported="onBatchImported" />
   </div>
 </template>

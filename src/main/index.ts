@@ -2,6 +2,7 @@
  * MooLog 主进程入口：进程异常日志、启动兼容开关、单实例锁、
  * 创建窗口（安全加固）、初始化数据库（损坏自愈）、注册 IPC 与后台调度器。
  */
+import './preboot'
 import { app, BrowserWindow, dialog, session, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -13,6 +14,7 @@ import { startBackupScheduler } from './services/data'
 import { startReminderScheduler } from './services/reminder'
 import { readCompat } from './services/compat'
 import { installProcessErrorLogging, log } from './services/logger'
+import { selfRegisterInstallInfo } from './services/self-register'
 import {
   applySystemSettings,
   createTray,
@@ -57,7 +59,10 @@ function createWindow(): BrowserWindow {
     icon: path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '../..'), 'resources/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
-      sandbox: true, // preload 只用 contextBridge/ipcRenderer，无需 Node 能力
+      // 沙箱在本机安全软件（天擎/电脑管家等）下启动即崩（STATUS_BREAKPOINT，
+      // 2026-12 实测），所有启动路径已带 --no-sandbox；渲染层关闭沙箱与之配套。
+      // 安全边界由 contextIsolation + DOMPurify + contextBridge 白名单保障。
+      sandbox: false,
       contextIsolation: true
     }
   })
@@ -178,6 +183,8 @@ if (!gotLock) {
     // 通知点击：聚焦窗口并直接打开今日日报
     startReminderScheduler(db, () => navigateTo({ action: 'open-today' }))
     startBackupScheduler(db, () => getSetting(db, 'backup'))
+    // 安装信息自愈：注册表/快捷方式补写（打包版生效，见 services/self-register.ts）
+    selfRegisterInstallInfo()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         const w = createWindow()

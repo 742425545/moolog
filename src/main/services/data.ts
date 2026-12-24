@@ -17,6 +17,7 @@ import { getSetting, getSettings, setSettings } from '../db/settings'
 import type { DatabaseType } from '../db/types'
 import type { BackupFileInfo, BackupSettings, BackupStatus, DayType, IpcResult, ReportType } from '@shared/types'
 import { log } from './logger'
+import { relaunchArgs } from './relaunch'
 
 /** 备份目录：用户配置优先，否则「数据目录\backups」（只算路径，不建目录） */
 function backupDirOf(settings: { dir: string }): string {
@@ -193,7 +194,7 @@ async function restoreFromBackupFile(db: DatabaseType, win: BrowserWindow | null
     }
     fs.renameSync(incoming, db.name)
 
-    app.relaunch()
+    app.relaunch({ args: relaunchArgs() })
     app.exit(0)
     return { ok: true, value: '正在还原并重启…' }
   } catch (err) {
@@ -212,7 +213,7 @@ async function restoreFromBackupFile(db: DatabaseType, win: BrowserWindow | null
           detail: `${(err as Error).message}\n\n应用将重启以恢复正常。`
         })
         .finally(() => {
-          app.relaunch()
+          app.relaunch({ args: relaunchArgs() })
           app.exit(1)
         })
     }
