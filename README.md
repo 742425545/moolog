@@ -63,6 +63,8 @@ npm run dev        # 启动 Electron 窗口（热更新）
 | `npm run build` | 三段构建（main / preload / renderer） |
 | `npm run dist` | 打包 Windows 安装包（nsis；自动先清空 release/，只保留本次产物） |
 
+> 发布提示：安装包必须用受信任的 Windows 代码签名证书签名（electron-builder 可读取 `CSC_LINK` / `CSC_KEY_PASSWORD` 等签名凭据），否则用户从网络下载后会被 SmartScreen 拦截，出现「更多信息 → 仍要运行」。`npm run dist` 结束时会自动修复并校验产物完整性级别；配置了签名凭据（或设 `REQUIRE_SIGNED=1`）但验签失败时会中止发布。
+
 ### ⚙️ 配置 AI
 
 首次使用 AI 前，到「设置 → AI 助手」选择接口协议并填写服务地址、模型名与 API Key。支持 **OpenAI 兼容**、**Anthropic / Claude**、**Gemini** 三种协议；常用服务商可在下拉里一键预填，列表里没有的服务请选择「自定义」后按服务文档手动配置：
