@@ -11,8 +11,9 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { MagicStick, Refresh } from '@element-plus/icons-vue'
-import { REPORT_TYPES, quickPeriods } from '../config/reports'
+import { REPORT_TYPES, fmtDate, quickPeriods } from '../config/reports'
 import { stripOuterCodeFence } from '@shared/text'
+import { mergeScratchIntoText, scratchTextOnDate, type ScratchItem } from '@shared/scratch'
 import type { AiMaterialPreview, ReportType } from '@shared/types'
 
 const props = defineProps<{ modelValue: boolean; type: ReportType }>()
@@ -73,6 +74,9 @@ function applyQuick(q: { from: string; to: string }): void {
   fromDate.value = q.from
   toDate.value = q.to
 }
+function isQuickActive(q: { from: string; to: string }): boolean {
+  return fromDate.value === q.from && toDate.value === q.to
+}
 
 /** 素材预览请求序号：快速切换日期时只认最后一次请求的结果（防乱序覆盖） */
 let materialSeq = 0
@@ -91,10 +95,12 @@ watch([fromDate, toDate, genType], () => void updateMaterial())
 /** 把速记里的条目带入今日素材框（写日报时不用重打一遍） */
 function loadScratchIntoMaterial(): void {
   try {
-    const items = JSON.parse(localStorage.getItem('moolog:scratch') || '[]') as Array<{ text: string }>
-    if (!items.length) return void ElMessage.info('还没有速记，可到侧栏「写日报」下方或托盘「记录速记」添加')
-    const text = items.map((i) => i.text).join('\n')
-    materialBox.value = materialBox.value.trim() ? `${materialBox.value.trim()}\n${text}` : text
+    const items = JSON.parse(localStorage.getItem('moolog:scratch') || '[]') as ScratchItem[]
+    const text = scratchTextOnDate(items, fmtDate(new Date()))
+    if (!text) return void ElMessage.info('今天还没有速记，可用速记快捷键或托盘菜单添加')
+    const merged = mergeScratchIntoText(materialBox.value, text)
+    if (merged === materialBox.value.trim()) return void ElMessage.info('今天的速记已经全部带入')
+    materialBox.value = merged
   } catch {
     /* 损坏的速记忽略 */
   }
@@ -119,6 +125,15 @@ function stopGenerate(): void {
   generating.value = false
 }
 
+/** 生成条件变化后旧结果不再对应当前范围：停止旧请求并清空，避免把内容采用到错误日期/类型 */
+watch([genType, fromDate, toDate, customTitle], () => {
+  if (!generating.value && !streamText.value.trim()) return
+  stopGenerate()
+  streamText.value = ''
+  prevResult.value = ''
+  ElMessage.info('生成条件已变化，请重新生成')
+})
+
 /** 失败 / 空输出时恢复上一次结果（若有） */
 function restorePrev(): void {
   if (prevResult.value) {
@@ -142,8 +157,11 @@ async function generate(): Promise<void> {
   streamText.value = ''
   generating.value = true
   const seq = ++generateSeq
+  const id = crypto.randomUUID()
+  // 先登记 requestId 再发请求：主进程的早期 error/done 事件也能被 onStream 正常接收
+  requestId = id
   try {
-    const id = await window.moolog.ai.generate({
+    const returnedId = await window.moolog.ai.generate({
       type: genType.value,
       // 专题总结把名称/用途传给模型（决定结构、语气与侧重）
       title: genType.value === 'custom' ? customTitle.value.trim() : undefined,
@@ -151,12 +169,13 @@ async function generate(): Promise<void> {
       toDate: toDate.value,
       requirement: requirement.value,
       extraMaterial: genType.value === 'daily' ? materialBox.value : undefined
-    })
-    if (seq !== generateSeq) return void window.moolog.ai.cancel(id)
-    requestId = id
+    }, id)
+    if (seq !== generateSeq) return void window.moolog.ai.cancel(returnedId)
+    if (returnedId !== id) requestId = returnedId
   } catch (err) {
     if (seq === generateSeq) {
       generating.value = false
+      requestId = ''
       restorePrev()
     }
     ElMessage.error(`生成失败：${(err as Error).message}`)
@@ -172,6 +191,7 @@ unsubscribe = window.moolog.ai.onStream((event) => {
     if (streamBox.value) streamBox.value.scrollTop = streamBox.value.scrollHeight
   } else if (event.kind === 'done') {
     generating.value = false
+    requestId = ''
     // 空输出按失败处理（部分网关静默返回空流）；恢复上次结果；截断给出可见提示
     if (!streamText.value.trim()) {
       streamText.value = ''
@@ -183,6 +203,7 @@ unsubscribe = window.moolog.ai.onStream((event) => {
     }
   } else if (event.kind === 'error') {
     generating.value = false
+    requestId = ''
     restorePrev()
     ElMessage.error(event.message ?? '生成失败')
   }
@@ -290,7 +311,15 @@ async function adopt(): Promise<void> {
         <span style="margin: 0 6px; color: var(--text-muted)">→</span>
         <el-date-picker v-model="toDate" type="date" value-format="YYYY-MM-DD" placeholder="结束" style="width: 148px" :clearable="false" />
         <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap">
-          <el-tag v-for="q in quicks" :key="q.label" style="cursor: pointer" @click="applyQuick(q)">{{ q.label }}</el-tag>
+          <button
+            v-for="q in quicks"
+            :key="q.label"
+            type="button"
+            class="quick-range-chip"
+            :class="{ active: isQuickActive(q) }"
+            :aria-pressed="isQuickActive(q)"
+            @click="applyQuick(q)"
+          >{{ q.label }}</button>
         </div>
       </div>
     </div>

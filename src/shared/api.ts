@@ -68,6 +68,8 @@ export interface MoologApi {
     /** 启动兼容开关（界面白屏/花屏时开启软件渲染，需重启生效） */
     compat(): Promise<CompatSettings>
     setCompat(v: CompatSettings): Promise<void>
+    /** 通过主进程写入系统剪贴板（不受渲染层剪贴板权限影响） */
+    copyText(text: string): Promise<void>
     /** 在系统文件管理器中打开数据目录 / 备份目录（path 由主进程校验在数据目录内） */
     openDir(target: 'data' | 'backups'): Promise<void>
     /** 主进程 → 渲染层导航事件（托盘 / 通知 / 全局速记快捷键）；返回取消订阅 */
@@ -104,7 +106,7 @@ export interface MoologApi {
   }
   /** AI 生成：返回 requestId，增量文本经 onStream 订阅 */
   ai: {
-    generate(req: AiGenerateRequest): Promise<string>
+    generate(req: AiGenerateRequest, requestId: string): Promise<string>
     cancel(requestId: string): Promise<void>
     onStream(listener: (event: AiStreamEvent) => void): () => void
     /** 素材预算预览（真实会发给模型的篇数 / 截断情况） */

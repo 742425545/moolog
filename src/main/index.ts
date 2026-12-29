@@ -6,8 +6,8 @@ import './preboot'
 import { app, BrowserWindow, dialog, session, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
-import Database from 'better-sqlite3'
-import { migrate } from './db/report'
+import type Database from 'better-sqlite3'
+import { isolateBrokenDatabaseFiles, openAppDatabase } from './db/open'
 import { getSetting } from './db/settings'
 import { registerIpc } from './ipc'
 import { startBackupScheduler } from './services/data'
@@ -93,12 +93,7 @@ function createWindow(): BrowserWindow {
 function initDatabase(): Database.Database {
   const dir = app.getPath('userData')
   fs.mkdirSync(dir, { recursive: true })
-  const db = new Database(path.join(dir, 'moolog.db'))
-  db.pragma('journal_mode = WAL')
-  // WAL 模式下的官方推荐档位：掉电最多丢最后一个事务，不会损坏数据库文件
-  db.pragma('synchronous = NORMAL')
-  migrate(db)
-  return db
+  return openAppDatabase(path.join(dir, 'moolog.db'))
 }
 
 /**
@@ -112,23 +107,15 @@ function initDatabaseSafe(): Database.Database {
     log(`数据库初始化失败，隔离损坏文件：${(err as Error).stack ?? err}`)
     const dir = app.getPath('userData')
     const stamp = toDateStamp(new Date())
-    for (const suffix of ['', '-wal', '-shm']) {
-      const p = path.join(dir, `moolog.db${suffix}`)
-      if (fs.existsSync(p)) {
-        try {
-          fs.renameSync(p, path.join(dir, `moolog.db.broken-${stamp}${suffix}`))
-        } catch {
-          /* 改名失败只能继续尝试 */
-        }
-      }
-    }
     try {
+      // 必须等失败连接关闭后再改名，Windows 下打开中的文件无法 rename
+      const isolated = isolateBrokenDatabaseFiles(dir, stamp)
       const db = initDatabase() // 空库重开
       void dialog.showMessageBox({
         type: 'warning',
         title: 'MooLog',
         message: '数据库文件损坏，已用空数据库启动',
-        detail: `原文件已保留为 ${path.join(dir, `moolog.db.broken-${stamp}`)}。\n如需恢复数据，请在「设置 → 数据与备份」从备份还原。`,
+        detail: `原文件已保留为 ${isolated[0] ?? path.join(dir, `moolog.db.broken-${stamp}`)}。\n如需恢复数据，请在「设置 → 数据与备份」从备份还原。`,
         buttons: ['知道了']
       })
       return db

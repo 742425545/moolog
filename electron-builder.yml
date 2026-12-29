@@ -1,6 +1,8 @@
 # MooLog 打包配置（electron-builder）
 appId: com.moolog.app
 productName: MooLog
+# 与 latest.yml / GitHub Release 资产保持一致（默认空格文件名会让更新清单 URL 对不上）
+artifactName: MooLog-Setup-${version}.${ext}
 directories:
   output: release
 # better-sqlite3@13 的 prebuilds 为 N-API（ABI 稳定，Electron 直接可用），无需 node-gyp 重编；

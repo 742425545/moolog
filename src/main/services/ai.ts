@@ -216,7 +216,8 @@ async function streamChat(
       }
     }
     armIdleWatchdog()
-    const { truncated } = await consumeSse(resp.body, ai.protocol, onDelta, armIdleWatchdog)
+    const { truncated, error } = await consumeSse(resp.body, ai.protocol, onDelta, armIdleWatchdog)
+    if (error) return { truncated, error: `${modeLabel}失败：${redact(error, secret)}` }
     return { truncated }
   } catch (err) {
     if (timeoutMessage) return { truncated: false, error: timeoutMessage }

@@ -74,6 +74,7 @@ function close(): void {
   visible.value = false
   keyword.value = ''
   results.value = []
+  active.value = 0
 }
 
 function onKeydown(e: KeyboardEvent): void {
@@ -104,8 +105,12 @@ function reportTypeLabel(r: Report): string {
   return REPORT_TYPES[r.type]?.label ?? r.type
 }
 
+/** 在 Dialog 焦点陷阱接管容器后（下一宏任务）再聚焦输入框，避免被 container focus 覆盖 */
+function focusSearchInput(): void {
+  window.setTimeout(() => inputRef.value?.focus?.(), 0)
+}
 function onOpen(): void {
-  void nextTick(() => inputRef.value?.focus?.())
+  void nextTick(focusSearchInput)
 }
 
 onMounted(() => {
@@ -125,7 +130,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-dialog v-model="visible" width="560px" top="12vh" :show-close="false" class="search-dialog" @open="onOpen" @keydown="onKeydown">
+  <el-dialog v-model="visible" width="560px" top="12vh" :show-close="false" class="search-dialog" @open="onOpen" @opened="focusSearchInput" @keydown="onKeydown">
     <template #header>
       <el-input
         ref="inputRef"

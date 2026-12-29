@@ -17,7 +17,7 @@ import type {
   ReportOverlapQuery,
   ReportSaveRequest
 } from '../../shared/types'
-import { resolveDayType, type HolidayCalendar } from '../../shared/holiday'
+import { isValidDateStr, resolveDayType, type HolidayCalendar } from '../../shared/holiday'
 import { calcStreak, defaultOvertime } from '../../shared/overtime'
 
 /** 建表 + 列迁移（幂等，可重复执行；老库自动补新列） */
@@ -123,6 +123,11 @@ export function listReports(db: DatabaseType, q: ReportListQuery): PageResult<Re
 export function getReport(db: DatabaseType, id: number): Report | null {
   const row = db.prepare('SELECT * FROM report WHERE id = ?').get(id) as Record<string, unknown> | undefined
   return row ? rowToReport(row) : null
+}
+
+/** 当前库里是否已有任意报表（自动备份用它避免空库生成空备份） */
+export function hasAnyReport(db: DatabaseType): boolean {
+  return Boolean(db.prepare('SELECT 1 FROM report LIMIT 1').get())
 }
 
 /** 保存（含 id 更新，不含 id 新建），返回保存后的完整实体 */
@@ -351,17 +356,20 @@ export function dedupeDailyReports(db: DatabaseType, date: string): number {
 }
 
 /**
- * 全局搜索（Ctrl+K）：跨所有报表类型按标题 / 正文关键词匹配，按更新时间倒序取前 limit 条。
- * 空关键词返回空数组（由调用方决定是否展示最近报告）。
+ * 全局搜索（Ctrl+K）：跨所有报表类型按标题 / 正文关键词匹配，按更新时间倒序返回；
+ * 默认不截断，传入 limit 时才限制条数。空关键词返回空数组。
  */
-export function searchReports(db: DatabaseType, keyword: string, limit = 20): Report[] {
+export function searchReports(db: DatabaseType, keyword: string, limit?: number): Report[] {
   const kw = keyword.trim()
   if (!kw) return []
   const pattern = `%${kw.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+  const limitSql = limit == null ? '' : ' LIMIT @limit'
+  const params: Record<string, unknown> = { kw: pattern }
+  if (limit != null) params.limit = Math.max(1, Math.floor(limit))
   const rows = db
     .prepare(`SELECT * FROM report WHERE (title LIKE @kw ESCAPE '\\' OR content LIKE @kw ESCAPE '\\')
-              ORDER BY updated_at DESC, id DESC LIMIT @limit`)
-    .all({ kw: pattern, limit: Math.min(50, Math.max(1, limit)) }) as Record<string, unknown>[]
+              ORDER BY updated_at DESC, id DESC${limitSql}`)
+    .all(params) as Record<string, unknown>[]
   return rows.map(rowToReport)
 }
 
@@ -375,7 +383,7 @@ export function findExistingDailies(db: DatabaseType, dates: string[]): Record<s
     `SELECT id, title FROM report WHERE type='daily' AND period_start = ? ORDER BY updated_at DESC, id DESC LIMIT 1`
   )
   for (const date of new Set(dates)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
+    if (!isValidDateStr(date)) continue
     const row = stmt.get(date) as { id: number; title: string } | undefined
     if (row) out[date] = { id: row.id, title: row.title }
   }

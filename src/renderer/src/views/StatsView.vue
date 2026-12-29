@@ -134,14 +134,15 @@ const insightCards = computed(() => {
 
     <!-- 范围选择：独立成行，避免与页头挤在一起 -->
     <div class="range-bar">
-      <el-tag
+      <button
         v-for="(r, i) in ranges"
         :key="r.label"
-        size="large"
-        :effect="!hasCustom && activeRange === i ? 'dark' : 'plain'"
-        style="cursor: pointer"
+        type="button"
+        class="quick-range-chip"
+        :class="{ active: !hasCustom && activeRange === i }"
+        :aria-pressed="!hasCustom && activeRange === i"
         @click="pickRange(i)"
-      >{{ r.label }}</el-tag>
+      >{{ r.label }}</button>
       <span class="range-sep" />
       <el-date-picker
         v-model="customFrom"
@@ -176,7 +177,7 @@ const insightCards = computed(() => {
         <div class="pay-sub">
           加班 {{ fmtHours(summary.total) }} 小时 · 日报 {{ summary.count }} 篇 · 出勤 {{ fmtHours(summary.workTotal) }} 小时
         </div>
-        <div class="pay-note">口算估算仅供个人参考，不构成法律意见；实际以劳动合同、公司制度与当地规定为准。</div>
+        <div class="pay-note">上述估算仅供个人参考，不构成法律意见；实际以劳动合同、公司制度与当地规定为准。</div>
       </div>
 
       <!-- 月薪输入：唯一需要用户填的东西 -->
@@ -281,6 +282,7 @@ const insightCards = computed(() => {
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
+.range-bar .quick-range-chip { padding: 5px 11px; font-size: 12px; }
 .range-sep {
   width: 1px;
   height: 20px;

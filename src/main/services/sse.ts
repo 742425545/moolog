@@ -27,6 +27,23 @@ export function extractDelta(protocol: AiProtocol, json: Record<string, unknown>
 export interface SseResult {
   /** 输出是否被模型长度上限截断（需提示用户，避免拿到半篇还以为写完了） */
   truncated: boolean
+  /** 流内返回的协议错误（部分网关在 HTTP 200 中发送 error 事件） */
+  error?: string
+}
+
+/** 从一条事件 JSON 中提取协议错误：Anthropic error 事件、OpenAI/Gemini 顶层 error 字段 */
+function extractStreamError(json: Record<string, unknown>): string {
+  const raw = json.error
+  if (typeof raw === 'string' && raw.trim()) return raw.trim()
+  if (raw && typeof raw === 'object') {
+    const detail = raw as Record<string, unknown>
+    const text = [detail.type, detail.message].filter((v): v is string => typeof v === 'string' && !!v).join(': ')
+    return text || '模型服务返回错误'
+  }
+  if (json.type === 'error') {
+    return typeof json.message === 'string' && json.message ? json.message : '模型服务返回错误'
+  }
+  return ''
 }
 
 /**
@@ -47,6 +64,7 @@ export async function consumeSse(
   let buffer = ''
   let done = false
   let truncated = false
+  let streamError = ''
   while (!done) {
     const { value, done: finished } = await reader.read()
     if (finished) break
@@ -72,13 +90,19 @@ export async function consumeSse(
         done = true
         break
       }
+      const error = extractStreamError(json)
+      if (error) {
+        streamError = error
+        done = true
+        break
+      }
       if (isTruncated(protocol, json)) truncated = true
       const delta = extractDelta(protocol, json)
       if (delta) onDelta(delta)
     }
   }
   if (done) await reader.cancel().catch(() => undefined)
-  return { truncated }
+  return streamError ? { truncated, error: streamError } : { truncated }
 }
 
 /** 检测一条事件是否携带「输出被长度上限截断」信号（三协议字段各不相同） */

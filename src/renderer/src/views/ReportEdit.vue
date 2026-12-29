@@ -16,6 +16,7 @@ import { renderMarkdown } from '../utils/markdown'
 import { effectiveCalendar, resolveDayType } from '@shared/holiday'
 import { DEFAULT_SETTINGS } from '@shared/settings'
 import { defaultOvertime } from '@shared/overtime'
+import { appendScratchMarkdown } from '@shared/scratch'
 import type { DayType, HolidayCalendarSettings, Report, ReportType } from '@shared/types'
 
 const route = useRoute()
@@ -79,6 +80,8 @@ const draftKey = computed(() => `moolog:draft:${type.value}:${draftEntry.value}`
 /** 装载 / 恢复期间挂起自动保存（避免回填触发写入） */
 let restoring = true
 let draftTimer: number | undefined
+/** 待落盘的草稿快照：键在编辑当场固定，切页时也能写回上一篇而非新页面的键 */
+let pendingDraft: { key: string; payload: string } | null = null
 /** 装载完成时的表单快照（不含草稿）：判断草稿是否真的改过 */
 let savedSnapshot = ''
 /** 当前页面恢复了本地草稿（显示横幅，可放弃） */
@@ -127,20 +130,32 @@ function clearDraft(): void {
   localStorage.removeItem(draftKey.value)
 }
 
-// 字段变化 → 防抖 600ms 落草稿。键与内容在变化当场取好：定时器触发时不再读当前表单——
-// 否则输入后立刻切页，会把上一篇的内容写进新页面的草稿里
-watch([title, periodStart, periodEnd, dayType, workHours, overtimeHours, content], () => {
-  if (restoring) return
+/** 立即落盘待写草稿：返回 / 切页 / 关闭窗口时同步兜底，避免 600ms 防抖窗口内丢内容 */
+function flushPendingDraft(): void {
   window.clearTimeout(draftTimer)
-  const key = draftKey.value
-  const payload = JSON.stringify(fieldsObj())
-  draftTimer = window.setTimeout(() => {
-    if (payload !== savedSnapshot) {
-      localStorage.setItem(key, payload)
-      draftSavedAt.value = fmtClock(new Date())
-    }
-  }, 600)
-})
+  draftTimer = undefined
+  if (restoring || !pendingDraft) return
+  const { key, payload } = pendingDraft
+  pendingDraft = null
+  if (payload === savedSnapshot) {
+    localStorage.removeItem(key) // 内容已退回已保存版本：旧草稿也必须同步清掉
+    return
+  }
+  localStorage.setItem(key, payload)
+  draftSavedAt.value = fmtClock(new Date())
+}
+
+/** 表单变化 → 记录当前页面的草稿键与快照，防抖 600ms 落盘 */
+watch(
+  [title, periodStart, periodEnd, dayType, workHours, overtimeHours, content],
+  () => {
+    if (restoring) return
+    window.clearTimeout(draftTimer)
+    pendingDraft = { key: draftKey.value, payload: JSON.stringify(fieldsObj()) }
+    draftTimer = window.setTimeout(flushPendingDraft, 600)
+  },
+  { flush: 'sync' }
+)
 function fmtClock(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())}`
@@ -220,8 +235,8 @@ watch(
   () => workHours.value,
   (h) => {
     if (hasOvertime.value && overtimeAuto.value) {
-      const ot = defaultOvertime(dayType.value, h)
-      if (ot > 0) overtimeHours.value = ot
+      // 自动模式下必须同步归零：否则工时调回 8h 后仍残留此前的 2h 虚假加班
+      overtimeHours.value = Math.max(defaultOvertime(dayType.value, h), 0)
     }
   }
 )
@@ -269,8 +284,8 @@ function currentPeriodFor(t: ReportType): { start: string; end: string } {
  * 装载完成后记下快照，供草稿判断「是否真的改过」。
  */
 async function load(): Promise<void> {
+  flushPendingDraft()
   restoring = true
-  window.clearTimeout(draftTimer)
   draftRestored.value = false
   draftSavedAt.value = ''
   previewMode.value = 'edit'
@@ -365,19 +380,13 @@ async function load(): Promise<void> {
 
 /** 把速记文本追加到日报正文（已有「## 今日速记」分节则追加到节内末尾） */
 function appendScratch(text: string): void {
-  const items = text.split('\n').map((s) => s.trim()).filter(Boolean)
-  if (!items.length) return
-  const block = items.map((s) => `- ${s}`).join('\n')
-  const base = content.value.trim()
-  if (base.includes('## 今日速记')) {
-    content.value = `${base}\n${block}`
-  } else {
-    content.value = `${base ? `${base}\n\n` : ''}## 今日速记\n${block}`
-  }
+  const next = appendScratchMarkdown(content.value, text)
+  if (next !== content.value) content.value = next
 }
 
 /** 放弃恢复的草稿：清掉后按已保存内容重新装载 */
 function discardDraft(): void {
+  pendingDraft = null // 尚未触发的防抖落盘会自行跳过
   clearDraft()
   void load()
 }
@@ -405,6 +414,7 @@ async function save(): Promise<void> {
       aiAssisted: aiAssisted.value
     })
     if (!r.ok) return void ElMessage.error(r.error)
+    pendingDraft = null // 保存成功后禁止卸载/防抖再把旧草稿写回去
     clearDraft()
     ElMessage.success('保存成功')
     await router.push({ name: 'list', params: { type: type.value } })
@@ -464,18 +474,24 @@ function insertLinePrefix(prefix: string, placeholder: string): void {
   })
 }
 
-/** Tab 键：在正文缩进两个空格 */
-function onTab(): void {
-  insertMarkdown('  ', '', '')
+/** 正文键盘：Tab 缩进；Shift+Tab / Esc 可正常离开编辑器，避免键盘陷阱 */
+function onEditorKeydown(e: Event | KeyboardEvent): void {
+  if (!(e instanceof KeyboardEvent)) return
+  if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault()
+    insertMarkdown('  ', '', '')
+  } else if (e.key === 'Escape') {
+    (e.target as HTMLElement | null)?.blur()
+  }
 }
 
 async function copyMarkdown(): Promise<void> {
   if (!content.value.trim()) return void ElMessage.warning('正文为空')
   try {
-    await navigator.clipboard.writeText(content.value)
+    await window.moolog.app.copyText(content.value)
     ElMessage.success('已复制 Markdown')
   } catch {
-    ElMessage.error('复制失败，请手动选择正文复制')
+    ElMessage.error('复制失败，请稍后重试')
   }
 }
 
@@ -490,11 +506,13 @@ function onKeydown(e: KeyboardEvent): void {
 onMounted(() => {
   void load()
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('beforeunload', flushPendingDraft)
 })
 watch(() => route.fullPath, () => void load())
 onBeforeUnmount(() => {
-  window.clearTimeout(draftTimer)
+  flushPendingDraft()
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('beforeunload', flushPendingDraft)
 })
 </script>
 
@@ -825,7 +843,7 @@ onBeforeUnmount(() => {
             <button class="md-tool" title="行内代码" @click="insertMarkdown('`', '`', 'code')">{ }</button>
             <button class="md-tool" title="代码块" @click="insertMarkdown('\n```\n', '\n```\n', 'code')">代码块</button>
             <button class="md-tool" title="表格" @click="insertMarkdown('\n| 指标 | 优化前 | 优化后 |\n| --- | --- | --- |\n| ', ' |  |  |\n', '')">表格</button>
-            <span class="md-tool-hint">Tab 缩进两步</span>
+            <span class="md-tool-hint">Tab 缩进两步 · Shift+Tab 离开</span>
           </div>
           <el-input
             v-if="previewMode === 'edit'"
@@ -836,7 +854,7 @@ onBeforeUnmount(() => {
             spellcheck="false"
             placeholder="## 今日完成&#10;- 完成了……&#10;&#10;## 明日计划&#10;- 计划……&#10;&#10;## 问题与风险&#10;- 无"
             style="font-family: inherit"
-            @keydown.tab.prevent="onTab"
+            @keydown="onEditorKeydown"
           />
           <div v-else class="md-preview" v-html="previewHtml" />
         </el-form-item>

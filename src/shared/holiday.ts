@@ -19,12 +19,19 @@ export const EMPTY_CALENDAR: HolidayCalendar = { holidays: new Set(), workdays: 
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+/** 是否为真实存在的 YYYY-MM-DD 日期（拒绝 2026-02-30 等会被 Date 自动进位的值） */
+export function isValidDateStr(value: string): boolean {
+  if (!DATE_RE.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
 /** 解析设置文本：每行取 # 前内容，去空白，仅保留合法 YYYY-MM-DD；非法行忽略 */
 export function parseDateSet(text: string): Set<string> {
   const set = new Set<string>()
   for (const line of (text ?? '').split(/\r?\n/)) {
     const date = line.split('#')[0].trim()
-    if (DATE_RE.test(date)) set.add(date)
+    if (isValidDateStr(date)) set.add(date)
   }
   return set
 }

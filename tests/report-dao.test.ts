@@ -269,6 +269,15 @@ describe('报表 DAO', () => {
     expect(searchReports(db, '  ')).toEqual([])
   })
 
+  it('全局搜索默认返回全部命中，不再静默截断为 20 条；显式 limit 仍生效', () => {
+    for (let day = 1; day <= 25; day++) {
+      const date = `2027-01-${String(day).padStart(2, '0')}`
+      saveReport(db, daily({ title: `批量命中 ${day}`, periodStart: date, periodEnd: date }))
+    }
+    expect(searchReports(db, '批量命中')).toHaveLength(25)
+    expect(searchReports(db, '批量命中', 5)).toHaveLength(5)
+  })
+
   it('同周期重叠查询：包含边界，不命中其他类型', () => {
     saveReport(db, daily({ type: 'weekly', title: 'W1', periodStart: '2026-12-07', periodEnd: '2026-12-13' }))
     saveReport(db, daily({ type: 'weekly', title: 'W2', periodStart: '2026-12-14', periodEnd: '2026-12-20' }))

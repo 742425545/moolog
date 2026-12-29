@@ -133,4 +133,38 @@ describe('consumeSse SSE 流解析', () => {
     // ': keep-alive' + 空行 + 'data: {...}' + 空行 = 4 行（末尾半行不产出）
     expect(lines).toBe(4)
   })
+
+  it('openai：HTTP 200 流内的 error 字段会返回失败而不是正常结束', async () => {
+    let got = ''
+    const r = await consumeSse(
+      streamOf(
+        'data: {"choices":[{"delta":{"content":"半"}}]}\n\n',
+        'data: {"error":{"message":"Invalid API key"}}\n\n',
+        'data: {"choices":[{"delta":{"content":"不应继续"}}]}\n\n'
+      ),
+      'openai',
+      (t) => (got += t)
+    )
+    expect(got).toBe('半')
+    expect(r.error).toBe('Invalid API key')
+    expect(r.truncated).toBe(false)
+  })
+
+  it('anthropic：error 事件会转成可读错误', async () => {
+    const r = await consumeSse(
+      streamOf('event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'),
+      'anthropic',
+      () => undefined
+    )
+    expect(r.error).toContain('Overloaded')
+  })
+
+  it('gemini：error 对象会转成可读错误', async () => {
+    const r = await consumeSse(
+      streamOf('data: {"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED"}}\n\n'),
+      'gemini',
+      () => undefined
+    )
+    expect(r.error).toContain('Quota exceeded')
+  })
 })

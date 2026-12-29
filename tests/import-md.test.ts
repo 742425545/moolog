@@ -1,6 +1,7 @@
 /** Markdown 日报导入解析单测（兼容导出格式与手写） */
 import { describe, expect, it } from 'vitest'
-import { parseImportedMarkdown } from '../src/shared/import-md'
+import { finalizeImportedDaily, parseImportedMarkdown } from '../src/shared/import-md'
+import { EMPTY_CALENDAR } from '../src/shared/holiday'
 
 describe('parseImportedMarkdown 导入解析', () => {
   it('解析应用导出的格式：标题、元数据、正文', () => {
@@ -51,5 +52,47 @@ describe('parseImportedMarkdown 导入解析', () => {
     const r = parseImportedMarkdown('# 标题\n\n> 这是引用内容\n正文', 'x', '2026-12-20')
     expect(r!.content).toContain('> 这是引用内容')
     expect(parseImportedMarkdown('', '空文件', '2026-12-20')).toBeNull()
+  })
+
+  it('导出元数据头不进入正文，并保留 AI 标记与显式 0 加班', () => {
+    const raw = `# 订单联调
+
+> 日报 · 2026-12-29
+> ✨ 初稿由 AI 辅助生成，本人确认
+> 日期类型：工作日
+> 当日工作：9 小时
+> 加班：0 小时
+
+## 今日完成
+- 联调完成`
+    const r = parseImportedMarkdown(raw, '订单联调', '2026-12-30')!
+    expect(r.periodStart).toBe('2026-12-29')
+    expect(r.content).toBe('## 今日完成\n- 联调完成')
+    expect(r.aiAssisted).toBe(true)
+    expect(r.overtimeHours).toBe(0)
+    expect(r.overtimeExplicit).toBe(true)
+  })
+
+  it('手写日报缺元数据时按日历补全日期类型与默认加班', () => {
+    const r = parseImportedMarkdown('# 周六上线\n\n> 当日工作：6 小时\n\n内容', '2026-12-19 周六上线', '2026-12-20')!
+    expect(r.dayTypeExplicit).toBe(false)
+    const finalized = finalizeImportedDaily(r, EMPTY_CALENDAR)
+    expect(finalized.dayType).toBe('weekend')
+    expect(finalized.overtimeHours).toBe(6)
+  })
+
+  it('显式日期类型与加班不被日历推断覆盖', () => {
+    const r = parseImportedMarkdown(
+      '# 调休上班\n\n> 日期类型：工作日\n> 当日工作：10 小时\n> 加班：1 小时\n\n内容',
+      '2026-12-19 调休上班',
+      '2026-12-20'
+    )!
+    const finalized = finalizeImportedDaily(r, EMPTY_CALENDAR)
+    expect(finalized.dayType).toBe('workday')
+    expect(finalized.overtimeHours).toBe(1)
+  })
+
+  it('拒绝非法日历日期（2026-02-30）', () => {
+    expect(parseImportedMarkdown('# 不存在的日期\n\n内容', '2026-02-30 不存在', '2026-12-20')).toBeNull()
   })
 })

@@ -6,21 +6,23 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import Database from 'better-sqlite3'
 import { app, dialog, BrowserWindow } from 'electron'
 import { DAY_TYPE_LABEL, REPORT_TYPE_LABEL } from '@shared/labels'
 import { classifyBackupFile, selectExpiredBackups, selectExpiredSnapshots } from '@shared/backup'
-import { parseImportedMarkdown } from '@shared/import-md'
+import { effectiveCalendar } from '@shared/holiday'
+import { finalizeImportedDaily, parseImportedMarkdown } from '@shared/import-md'
 import { shouldRunDailyBackup, toDateStr } from '@shared/reminder'
-import { nowStr, saveReport } from '../db/report'
+import { hasAnyReport, nowStr, saveReport } from '../db/report'
 import { getSetting, getSettings, setSettings } from '../db/settings'
 import type { DatabaseType } from '../db/types'
-import type { BackupFileInfo, BackupSettings, BackupStatus, DayType, IpcResult, ReportType } from '@shared/types'
+import type { BackupFileInfo, BackupSettings, BackupStatus, DayType, IpcResult, ReportSaveRequest, ReportType } from '@shared/types'
 import { log } from './logger'
 import { relaunchArgs } from './relaunch'
+import { verifyBackupFile } from './backup-file'
+import { validateReport } from './report-validation'
 
 /** 备份目录：用户配置优先，否则「数据目录\backups」（只算路径，不建目录） */
-function backupDirOf(settings: { dir: string }): string {
+export function backupDirOf(settings: { dir: string }): string {
   return settings.dir.trim() || path.join(app.getPath('userData'), 'backups')
 }
 
@@ -70,6 +72,7 @@ function vacuumInto(db: DatabaseType, target: string): void {
  */
 export function runDailyBackupIfNeeded(db: DatabaseType, settings: BackupSettings, catchUp = false): void {
   if (!settings.enabled || settings.keepCount < 1) return
+  if (!hasAnyReport(db)) return
   try {
     const now = new Date()
     const target = path.join(backupDirOf(settings), `moolog-${toDateStr(now).replace(/-/g, '')}.db`)
@@ -95,33 +98,17 @@ export function runDailyBackupIfNeeded(db: DatabaseType, settings: BackupSetting
   }
 }
 
-/** 启动每日备份调度器：启动立即补备一次（catchUp），之后每 30 秒轮询（跨夜到点 / 设置改动即时生效） */
+/** 启动每日备份调度器：首次有报表后才执行补备，之后每 30 秒轮询（跨夜到点 / 设置改动即时生效） */
 export function startBackupScheduler(db: DatabaseType, getBackupSettings: () => BackupSettings): void {
-  runDailyBackupIfNeeded(db, getBackupSettings(), true)
-  const timer = setInterval(() => runDailyBackupIfNeeded(db, getBackupSettings()), 30_000)
+  let catchUpPending = true
+  const tick = (): void => {
+    if (!hasAnyReport(db)) return
+    runDailyBackupIfNeeded(db, getBackupSettings(), catchUpPending)
+    catchUpPending = false
+  }
+  tick()
+  const timer = setInterval(tick, 30_000)
   timer.unref?.()
-}
-
-/**
- * 校验备份文件是可用的 SQLite 库：只读打开跑 quick_check，并确认含 report 表。
- * 返回 null 表示可用，否则为错误文案。
- */
-function verifyBackupFile(file: string): string | null {
-  let probe: Database.Database
-  try {
-    probe = new Database(file, { readonly: true })
-  } catch (err) {
-    return `无法读取备份文件（不是有效的 SQLite 数据库）：${(err as Error).message}`
-  }
-  try {
-    const check = probe.pragma('quick_check', { simple: true }) as unknown
-    if (String(check).toLowerCase() !== 'ok') return `备份文件完整性检查未通过：${String(check)}`
-    const hasReport = probe.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'report'").get()
-    if (!hasReport) return '所选文件不是 MooLog 的备份（缺少 report 表）'
-    return null
-  } finally {
-    probe.close()
-  }
 }
 
 /** 从备份目录中的指定文件还原（备份中心列表点击还原）：校验文件名在备份目录内，避免任意路径 */
@@ -279,6 +266,26 @@ function safeName(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80)
 }
 
+/** 导出目录内生成不重名路径：同名报告追加 (2)、(3)…，避免全量导出静默覆盖 */
+function uniqueMarkdownPath(dir: string, base: string): string {
+  let file = path.join(dir, `${base}.md`)
+  for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${base} (${i}).md`)
+  return file
+}
+
+/** 导出 Markdown 的元数据头（与导入解析保持同一格式） */
+function markdownMeta(type: ReportType, r: Record<string, unknown>): string[] {
+  const meta: string[] = [`> ${REPORT_TYPE_LABEL[type] ?? type} · ${String(r.period_start)}${r.period_start !== r.period_end ? ` 至 ${String(r.period_end)}` : ''}`]
+  if (r.ai_assisted === 1) meta.push('> ✨ 初稿由 AI 辅助生成，本人确认')
+  if (type === 'daily') {
+    meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as DayType] ?? String(r.day_type)}`)
+    if ((r.work_hours as number) > 0) meta.push(`> 当日工作：${String(r.work_hours)} 小时`)
+    // 即使为 0 也写出：回导时才能区分“明确无加班”和“未提供的旧格式”
+    meta.push(`> 加班：${String(r.overtime_hours)} 小时`)
+  }
+  return meta
+}
+
 /** 两位补零（时间戳文件名用） */
 const pad2 = (n: number): string => String(n).padStart(2, '0')
 
@@ -294,13 +301,20 @@ export async function backupDatabase(db: DatabaseType, win: BrowserWindow | null
     filters: [{ name: 'SQLite 数据库', extensions: ['db'] }]
   })
   if (canceled || !filePath) return { ok: false, error: '已取消', canceled: true }
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`
   try {
-    // 保存框已确认覆盖；VACUUM INTO 要求目标不存在，先清掉旧文件
-    if (fs.existsSync(filePath)) fs.rmSync(filePath)
-    vacuumInto(db, filePath)
+    // 先写同目录临时快照，成功后再原子替换；失败时旧备份保持可用
+    vacuumInto(db, tempPath)
+    fs.renameSync(tempPath, filePath)
     return { ok: true, value: filePath }
   } catch (err) {
     return { ok: false, error: `备份失败：${(err as Error).message}`, canceled: false }
+  } finally {
+    try {
+      if (fs.existsSync(tempPath)) fs.rmSync(tempPath)
+    } catch {
+      /* 清理临时文件失败不覆盖主错误 */
+    }
   }
 }
 
@@ -323,14 +337,8 @@ export async function exportAllMarkdown(db: DatabaseType, win: BrowserWindow | n
     const type = r.type as ReportType
     const dir = path.join(root, REPORT_TYPE_LABEL[type] ?? type)
     fs.mkdirSync(dir, { recursive: true })
-    const meta: string[] = [`> ${REPORT_TYPE_LABEL[type]} · ${r.period_start}${r.period_start !== r.period_end ? ` 至 ${r.period_end}` : ''}`]
-    if (r.ai_assisted === 1) meta.push('> ✨ 初稿由 AI 辅助生成，本人确认')
-    if (type === 'daily') {
-      meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as DayType] ?? r.day_type}`)
-      if ((r.work_hours as number) > 0) meta.push(`> 当日工作：${r.work_hours} 小时`)
-      if ((r.overtime_hours as number) > 0) meta.push(`> 加班：${r.overtime_hours} 小时`)
-    }
-    const file = path.join(dir, safeName(String(r.period_start) + ' ' + String(r.title)) + '.md')
+    const meta = markdownMeta(type, r)
+    const file = uniqueMarkdownPath(dir, safeName(String(r.period_start) + ' ' + String(r.title)))
     fs.writeFileSync(file, `# ${r.title}\n\n${meta.join('\n')}\n\n${r.content}\n`)
     count++
   }
@@ -355,13 +363,7 @@ export async function exportReportMarkdown(db: DatabaseType, win: BrowserWindow 
   })
   if (canceled || !filePath) return { ok: false, error: '已取消', canceled: true }
   const type = r.type as ReportType
-  const meta: string[] = [`> ${REPORT_TYPE_LABEL[type] ?? type} · ${r.period_start}${r.period_start !== r.period_end ? ` 至 ${r.period_end}` : ''}`]
-  if (r.ai_assisted === 1) meta.push('> ✨ 初稿由 AI 辅助生成，本人确认')
-  if (type === 'daily') {
-    meta.push(`> 日期类型：${DAY_TYPE_LABEL[r.day_type as DayType] ?? r.day_type}`)
-    if ((r.work_hours as number) > 0) meta.push(`> 当日工作：${r.work_hours} 小时`)
-    if ((r.overtime_hours as number) > 0) meta.push(`> 加班：${r.overtime_hours} 小时`)
-  }
+  const meta = markdownMeta(type, r)
   fs.writeFileSync(filePath, `# ${r.title}\n\n${meta.join('\n')}\n\n${r.content}\n`)
   return { ok: true, value: filePath }
 }
@@ -380,16 +382,18 @@ export async function importDailyMarkdown(
     properties: ['openFile', 'multiSelections']
   })
   if (canceled || !filePaths.length) return { ok: false, error: '已取消', canceled: true }
+  const calendar = effectiveCalendar(getSetting(db, 'holidayCalendar'))
   let imported = 0
   let skipped = 0
   for (const file of filePaths) {
     try {
       const raw = fs.readFileSync(file, 'utf8')
-      const parsed = parseImportedMarkdown(raw, path.basename(file, path.extname(file)), toDateStr(new Date()))
-      if (!parsed) {
+      const base = parseImportedMarkdown(raw, path.basename(file, path.extname(file)), toDateStr(new Date()))
+      if (!base) {
         skipped++
         continue
       }
+      const parsed = finalizeImportedDaily(base, calendar)
       const exists = db
         .prepare("SELECT 1 FROM report WHERE type='daily' AND period_start = ? LIMIT 1")
         .get(parsed.periodStart)
@@ -397,7 +401,7 @@ export async function importDailyMarkdown(
         skipped++ // 该日期已有日报：不覆盖，提示计数
         continue
       }
-      saveReport(db, {
+      const req: ReportSaveRequest = {
         type: 'daily',
         title: parsed.title,
         content: parsed.content,
@@ -405,8 +409,14 @@ export async function importDailyMarkdown(
         periodEnd: parsed.periodStart,
         dayType: parsed.dayType,
         workHours: parsed.workHours,
-        overtimeHours: parsed.overtimeHours
-      })
+        overtimeHours: parsed.overtimeHours,
+        aiAssisted: parsed.aiAssisted
+      }
+      if (validateReport(req)) {
+        skipped++
+        continue
+      }
+      saveReport(db, req)
       imported++
     } catch {
       skipped++

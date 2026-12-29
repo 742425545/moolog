@@ -72,7 +72,7 @@ html:root {
   --success: #16A34A;        --warning: #B45309;      --danger: #DC2626;
   --bg: #F5F7FA;             --card: #FFFFFF;
   --border: #E4E7ED;         --border-light: #EBEEF5;
-  --text: #1F2329;           --text-secondary: #475569; --text-muted: #8A919F;
+  --text: #1F2329;           --text-secondary: #475569; --text-muted: #5C6878;
   --sidebar-bg: #0E1B33;     --sidebar-text: #C7D3E8;  --sidebar-muted: #7C8BA6; --sidebar-border: #1B2A47;
   --thead-bg: #FAFBFC;       --row-hover: #F8FAFF;
   --logo-1: #2563EB;         --logo-2: #60A5FA;
@@ -85,7 +85,7 @@ html:root {
   --warning: #FBBF24;        --danger: #F87171;
   --bg: #0F172A;             --card: #141D30;
   --border: #263149;         --border-light: #1E293F;
-  --text: #E8EDF7;           --text-secondary: #A9B6CC; --text-muted: #71809B;
+  --text: #E8EDF7;           --text-secondary: #A9B6CC; --text-muted: #8A99B4;
   --sidebar-bg: #0A1322;     --sidebar-text: #C2CFE4;  --sidebar-muted: #71809B; --sidebar-border: #16233B;
   --thead-bg: #101A2E;       --row-hover: #18233A;
   --logo-1: #3D7EFF;         --logo-2: #22D3EE;
@@ -103,7 +103,7 @@ html:root {
   --primary-tint: #F7E8D4;   --primary-tint-2: #EDD3B3;
   --bg: #F7F1E4;             --card: #FFFDF8;
   --border: #E8DCC6;         --border-light: #F0E7D4;
-  --text: #3E3222;           --text-secondary: #6D5C42; --text-muted: #A08F72;
+  --text: #3E3222;           --text-secondary: #6D5C42; --text-muted: #76654B;
   --sidebar-bg: #3F3120;     --sidebar-text: #EDE0C8;  --sidebar-muted: #B3A184; --sidebar-border: #4C3D2A;
   --thead-bg: #F6EFDF;       --row-hover: #FBF6EA;
   --logo-1: #D97706;         --logo-2: #B45309;
@@ -468,9 +468,9 @@ body[data-layout='topnav'] .topnav { display: flex }
 .topnav .brand-name { font-size: 20px }
 .topnav .brand-sub { display: none }
 .topnav .sidebar-motto { display: none }
-/* 窄窗口下横向滚动而不是换行撑出容器（原 flex-wrap 换行后固定 height 会裁掉第二行） */
-.topnav-nav { display: flex; gap: 6px; flex: 1; flex-wrap: nowrap; align-items: center; overflow-x: auto; scrollbar-width: none; min-width: 0 }
-.topnav-nav::-webkit-scrollbar { display: none }
+/* 窄窗口下换行显示全部入口，避免横向滚动条隐藏后「搜索 / 设置」不可见 */
+.topnav { flex-wrap: wrap }
+.topnav-nav { display: flex; gap: 4px 6px; flex: 1; flex-wrap: wrap; align-items: center; min-width: 0 }
 .topnav-nav .menu-label { display: none }
 .topnav-nav .menu-group { display: contents }
 .topnav-nav .menu-item { padding: 9px 12px; width: auto; margin: 0; white-space: nowrap; flex-shrink: 0 }

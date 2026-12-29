@@ -211,10 +211,13 @@ watch(type, () => {
 })
 /** 首次挂载与 keep-alive 回到本页共用的刷新：外观（列表风格可能在设置页改过）+ 列表 + 本月统计 + 日历 */
 function refresh(): void {
-  void window.moolog.settings.get('appearance').then((a) => (appearance.value = a))
   void load()
   void loadStats()
-  void loadCalendar()
+  // 日历激活取决于异步读到的列表风格，必须等外观就绪后再加载，避免首屏显示空月
+  void window.moolog.settings.get('appearance').then((a) => {
+    appearance.value = a
+    void loadCalendar()
+  })
 }
 onMounted(() => {
   narrowQuery.addEventListener('change', onNarrowChange)
@@ -357,7 +360,7 @@ const emptyDesc = computed(() => {
           </template>
         </el-table-column>
         <el-table-column v-if="!isDaily" label="更新时间" width="150" prop="updatedAt" />
-        <el-table-column label="操作" :width="isDaily ? 72 : 104" fixed="right" align="center">
+        <el-table-column label="操作" :width="isDaily ? 120 : 152" fixed="right" align="center">
           <template #default="{ row }">
             <div class="row-actions">
               <el-tooltip content="编辑" placement="top" :show-after="300">

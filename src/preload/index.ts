@@ -74,6 +74,7 @@ const api = {
     /** 启动兼容开关（需重启生效） */
     compat: () => ipcRenderer.invoke('app:compat') as Promise<CompatSettings>,
     setCompat: (v: CompatSettings) => ipcRenderer.invoke('app:setCompat', v) as Promise<void>,
+    copyText: (text: string) => ipcRenderer.invoke('app:copyText', text) as Promise<void>,
     /** 打开数据目录 / 备份目录 */
     openDir: (target: 'data' | 'backups') => ipcRenderer.invoke('app:openDir', target) as Promise<void>,
     /** 主进程 → 渲染层导航事件（托盘 / 通知 / 全局速记快捷键） */
@@ -113,7 +114,8 @@ const api = {
   },
   /** AI 生成：返回 requestId，增量文本经 onStream 订阅 */
   ai: {
-    generate: (req: AiGenerateRequest) => ipcRenderer.invoke('ai:generate', req) as Promise<string>,
+    generate: (req: AiGenerateRequest, requestId: string) =>
+      ipcRenderer.invoke('ai:generate', req, requestId) as Promise<string>,
     cancel: (requestId: string) => ipcRenderer.invoke('ai:cancel', requestId) as Promise<void>,
     onStream: (listener: (event: AiStreamEvent) => void) => {
       const handler = (_e: IpcRendererEvent, event: AiStreamEvent) => listener(event)

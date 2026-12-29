@@ -3,6 +3,7 @@
  * 整批校验通过后才在单事务中写入；任一条非法则整批不写，避免半成功状态。
  */
 import { DAILY_BATCH_MAX_DAYS } from '@shared/daily-batch'
+import { isValidDateStr } from '@shared/holiday'
 import type {
   DailyBatchImportItem,
   DailyBatchImportResult,
@@ -32,8 +33,8 @@ export function prepareDailyBatchImport(raw: unknown): Prepared {
       return fail(`${label}的数据格式不合法`)
     }
     const o = entry as Record<string, unknown>
-    if (typeof o.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) {
-      return fail(`${label}的日期格式应为 YYYY-MM-DD`)
+    if (typeof o.date !== 'string' || !isValidDateStr(o.date)) {
+      return fail(`${label}的日期需为真实存在的 YYYY-MM-DD 日期`)
     }
     if (seen.has(o.date)) return fail(`${o.date} 在本次批量录入中出现了多次，请合并为一天后再试`)
     if (typeof o.title !== 'string' || !o.title.trim()) return fail(`${label}（${o.date}）的标题不能为空`)

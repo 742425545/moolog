@@ -5,7 +5,7 @@
  * 菜单结构：顶部「写日报」「日报」（主行动 + 全部日报），中间「汇报」组
  * （由日报汇总生成的周期报告 + 专题总结），底部「加班统计」「设置」。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Calendar, DataLine, PieChart, Setting, TrendCharts, Document, Sunny, EditPen, Trophy, Collection, Plus, Search } from '@element-plus/icons-vue'
 import { ElConfigProvider, ElMessage } from 'element-plus'
@@ -15,9 +15,11 @@ import SearchDialog from './components/SearchDialog.vue'
 import { REPORT_TYPES, fmtDate, yesterdayLabel, yesterdayStr } from './config/reports'
 import { version } from '../../../package.json'
 import type { NavigateEvent, ReportType } from '@shared/types'
+import { scratchTextOnDate, type ScratchItem } from '@shared/scratch'
 
 const route = useRoute()
 const router = useRouter()
+const mainArea = ref<HTMLElement | null>(null)
 
 /** 当前激活的列表类型（用于菜单高亮） */
 const activeType = computed(() => (route.name === 'list' ? String(route.params.type ?? 'daily') : ''))
@@ -74,11 +76,6 @@ function handleNavigate(event: NavigateEvent): void {
 
 /* ---- 速记：随手记下今天的痕迹（存 localStorage，写日报或 AI 帮写时一键带入） ---- */
 const SCRATCH_KEY = 'moolog:scratch'
-interface ScratchItem {
-  id: string
-  text: string
-  at: string
-}
 const scratchVisible = ref(false)
 const scratchText = ref('')
 const scratchItems = ref<ScratchItem[]>([])
@@ -97,7 +94,12 @@ function addScratch(): void {
   if (!text) return
   const now = new Date()
   const p = (n: number) => String(n).padStart(2, '0')
-  scratchItems.value.unshift({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, at: `${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}` })
+  scratchItems.value.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    text,
+    at: `${p(now.getMonth() + 1)}-${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}`,
+    date: fmtDate(now)
+  })
   scratchText.value = ''
   persistScratch()
 }
@@ -115,27 +117,29 @@ function scratchPlainText(): string {
 async function copyScratch(): Promise<void> {
   if (!scratchItems.value.length) return
   try {
-    await navigator.clipboard.writeText(scratchPlainText())
+    await window.moolog.app.copyText(scratchPlainText())
     ElMessage.success('已复制速记内容')
   } catch {
-    ElMessage.error('复制失败，请手动选择文本')
+    ElMessage.error('复制失败，请稍后重试')
   }
 }
 async function scratchToDaily(): Promise<void> {
   if (!scratchItems.value.length) return
   const today = fmtDate(new Date())
+  const todayText = scratchTextOnDate(scratchItems.value, today)
+  if (!todayText) return void ElMessage.info('今天还没有速记')
   const page = await window.moolog.report.list({ type: 'daily', fromDate: today, toDate: today, page: 1, pageSize: 1 })
   const existing = page.items[0]
   scratchVisible.value = false
   if (existing) {
     // 已有今日日报：直接打开编辑页，把速记作为待插入素材经路由 state 传入
-    await router.push({ name: 'edit', params: { type: 'daily', id: String(existing.id) }, state: { moologScratch: scratchPlainText() } })
+    await router.push({ name: 'edit', params: { type: 'daily', id: String(existing.id) }, state: { moologScratch: todayText } })
   } else {
     await router.push({
       name: 'edit',
       params: { type: 'daily', id: 'new' },
       query: { today: '1' },
-      state: { moologScratch: scratchPlainText() }
+      state: { moologScratch: todayText }
     })
   }
 }
@@ -170,6 +174,16 @@ async function checkFirstUse(): Promise<void> {
     hasAnyReport.value = true
   }
 }
+
+/** 切页后回到顶部，并复查首次引导（写入首篇日报后立即收起，无需等下次启动） */
+watch(
+  () => route.fullPath,
+  async () => {
+    await nextTick()
+    mainArea.value?.scrollTo(0, 0)
+    if (onboardingVisible.value) void checkFirstUse()
+  }
+)
 
 let unsubscribeNavigate: (() => void) | null = null
 onMounted(() => {
@@ -267,7 +281,7 @@ onBeforeUnmount(() => {
       <div class="sidebar-footer">MooLog v{{ version }} · 本地优先 · 开源</div>
     </aside>
 
-    <main class="main-area">
+    <main ref="mainArea" class="main-area">
       <div class="view-wrap">
         <!-- 首次使用引导：空库欢迎 + 3 步上手 + 数据边界说明（可关闭，之后不再打扰） -->
         <section v-if="onboardingVisible && !hasAnyReport" class="onboarding">
@@ -323,7 +337,7 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button v-if="scratchItems.length" text type="danger" @click="clearScratch">清空</el-button>
         <el-button :disabled="!scratchItems.length" @click="copyScratch">复制全部</el-button>
-        <el-button type="primary" :disabled="!scratchItems.length" @click="scratchToDaily">带入今日日报</el-button>
+        <el-button type="primary" :disabled="!scratchTextOnDate(scratchItems, fmtDate(new Date()))" @click="scratchToDaily">带入今日日报</el-button>
       </template>
     </el-dialog>
 

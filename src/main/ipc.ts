@@ -3,7 +3,7 @@
  * AI 流式事件例外，经 moolog:ai-stream 频道推送。
  * 带对话框 / IO 的通道统一返回 IpcResult（canceled 区分用户取消与真失败）。
  */
-import { BrowserWindow, app, dialog, ipcMain, net, shell } from 'electron'
+import { BrowserWindow, app, clipboard, dialog, ipcMain, net, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -29,9 +29,11 @@ import { readAiSettings, writeAiSettings } from './services/ai-secret'
 import { cancelGenerate, generateReport, parseDailyBatchReports, previewMaterial, testConnection } from './services/ai'
 import { importDailyBatchChecked } from './services/daily-batch-import'
 import { validateReport } from './services/report-validation'
+import { isValidDateStr } from '@shared/holiday'
 import { buildReportDocx } from './services/export-word'
 import {
   backupDatabase,
+  backupDirOf,
   deleteBackupFile,
   exportAllMarkdown,
   exportReportMarkdown,
@@ -169,12 +171,12 @@ export function registerIpc(db: DatabaseType): void {
     )
   })
   ipcMain.handle('report:overlap', (_e, q: ReportOverlapQuery) => findOverlappingReports(db, q))
-  ipcMain.handle('report:search', (_e, keyword: string) => searchReports(db, typeof keyword === 'string' ? keyword : '', 20))
+  ipcMain.handle('report:search', (_e, keyword: string) => searchReports(db, typeof keyword === 'string' ? keyword : ''))
   ipcMain.handle('report:importMarkdown', (event) => importDailyMarkdown(db, BrowserWindow.fromWebContents(event.sender)))
   ipcMain.handle('report:existingDailies', (_e, dates: unknown) => {
     if (!Array.isArray(dates)) return {}
     const valid = dates
-      .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .filter((d): d is string => typeof d === 'string' && isValidDateStr(d))
       .slice(0, 400)
     return findExistingDailies(db, valid)
   })
@@ -182,7 +184,7 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('report:importBatch', (_e, items: unknown) => importDailyBatchChecked(db, items))
   ipcMain.handle('report:duplicateDailies', () => duplicateDailyGroups(db))
   ipcMain.handle('report:dedupeDaily', (_e, date: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式不合法')
+    if (!isValidDateStr(date)) throw new Error('日期不合法')
     const removed = dedupeDailyReports(db, date)
     // 清理后若已无重复，补建唯一索引（老库迁移当初因重复跳过了建索引）
     if (!duplicateDailyGroups(db).length) {
@@ -218,11 +220,14 @@ export function registerIpc(db: DatabaseType): void {
   ipcMain.handle('app:dataPath', () => app.getPath('userData'))
   ipcMain.handle('app:compat', (): CompatSettings => readCompat())
   ipcMain.handle('app:setCompat', (_e, v: CompatSettings) => writeCompat(v))
+  ipcMain.handle('app:copyText', (_e, text: unknown) => {
+    if (typeof text !== 'string') throw new Error('复制内容不合法')
+    clipboard.writeText(text)
+  })
   ipcMain.handle('app:openDir', async (_e, target: 'data' | 'backups') => {
     const base = path.resolve(app.getPath('userData'))
-    const dir = target === 'backups' ? path.join(base, 'backups') : base
-    // 只允许打开数据目录与默认备份目录（避免任意路径被渲染层利用）
-    if (path.dirname(dir) !== base && dir !== base) return
+    // 备份目录跟随用户在设置里选择的路径，否则用户看到的路径与实际打开的不一致
+    const dir = target === 'backups' ? path.resolve(backupDirOf(getSetting(db, 'backup'))) : base
     fs.mkdirSync(dir, { recursive: true })
     await shell.openPath(dir)
   })
@@ -251,13 +256,15 @@ export function registerIpc(db: DatabaseType): void {
     const calendar = effectiveCalendar(getSetting(db, 'holidayCalendar'))
     return parseDailyBatchReports(text, ai, calendar, requestId, today)
   })
-  ipcMain.handle('ai:generate', (event, req: AiGenerateRequest) => {
+  ipcMain.handle('ai:generate', (event, req: AiGenerateRequest, requestedId?: unknown) => {
     // 入参校验：非法请求直接让 invoke 报错（渲染层会提示），不进入流式流程
-    const dateOk = (s: unknown) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s)
+    const dateOk = (s: unknown) => typeof s === 'string' && isValidDateStr(s)
     if (!req || !REPORT_TYPE_LABEL[req.type] || !dateOk(req.fromDate) || !dateOk(req.toDate) || req.toDate < req.fromDate) {
       throw new Error('生成请求的报表类型或时间段不合法')
     }
-    const requestId = randomUUID()
+    // 渲染层先订阅事件并携带 requestId，避免“错误事件先于 invoke 返回”被丢弃
+    const requestId =
+      typeof requestedId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(requestedId) ? requestedId : randomUUID()
     const ai = readAiSettings(db)
     const prompt = getSetting(db, 'prompt')
     const win = BrowserWindow.fromWebContents(event.sender)

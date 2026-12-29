@@ -37,7 +37,14 @@ const emit = defineEmits<{ (e: 'open', r: Report): void; (e: 'export', r: Report
           <div class="tl-week">{{ isDaily ? '周' + WEEK_CN[parseDate(r.periodStart).getDay()] : '至 ' + r.periodEnd.slice(5).replace('-', '.') }}</div>
         </div>
         <span class="tl-dot" :class="isDaily ? r.dayType : ''" />
-        <div class="tl-card" tabindex="0" role="button" @click="emit('open', r)" @keydown.enter="emit('open', r)">
+        <div
+          class="tl-card"
+          tabindex="0"
+          role="button"
+          @click="emit('open', r)"
+          @keydown.enter.self="emit('open', r)"
+          @keydown.space.prevent.self="emit('open', r)"
+        >
           <div class="tl-card-head">
             <span class="tl-title">{{ r.title }}</span>
             <span v-if="r.aiAssisted" class="ai-tag" title="初稿由 AI 辅助生成">✨ AI</span>
